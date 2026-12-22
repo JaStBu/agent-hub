@@ -54,7 +54,7 @@ agent-hub/scripts/install.sh                         # create the links
 ```sh
 python3 skills/docs-audit/scripts/check_agent_setup.py --hub .          # hub: budgets, names, links, notices
 python3 skills/docs-audit/scripts/check_agent_setup.py --repo <path>    # a repo: AGENTS.md, profile, repo skills
-uv run pytest && uv run ruff check && uv run ruff format --check
+uv run pytest && uvx --from git+https://github.com/JaStBu/sast-hub@v1 sast-hub run
 ```
 
 ## License

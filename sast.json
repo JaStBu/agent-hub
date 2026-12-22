@@ -1,0 +1,14 @@
+{
+  "paths": ["scripts", "tests"],
+  "checks": {
+    "ruff": {},
+    "ruff-format": {},
+    "mypy": {
+      "preset": "strict",
+      "mode": "extend",
+      "paths": ["tests"],
+      "setup": "uv sync --frozen"
+    },
+    "semgrep": {}
+  }
+}

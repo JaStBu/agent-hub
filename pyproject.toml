@@ -8,13 +8,10 @@ requires-python = ">=3.9"
 dependencies = []
 
 [dependency-groups]
-dev = ["pytest", "ruff"]
+dev = ["pytest"]
 
 [tool.uv]
 package = false
-
-[tool.ruff]
-target-version = "py39"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
