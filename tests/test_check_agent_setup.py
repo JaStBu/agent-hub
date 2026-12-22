@@ -4,13 +4,7 @@ from pathlib import Path
 
 import pytest
 
-CHECKER = (
-    Path(__file__).resolve().parent.parent
-    / "skills"
-    / "docs-audit"
-    / "scripts"
-    / "check_agent_setup.py"
-)
+CHECKER = Path(__file__).resolve().parent.parent / "skills" / "docs-audit" / "scripts" / "check_agent_setup.py"
 spec = importlib.util.spec_from_file_location("check_agent_setup", CHECKER)
 checker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checker)
@@ -23,9 +17,7 @@ def write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def skill_md(
-    name: str, description: str = "Does a thing.", body: str = CONTEXT, extra: str = ""
-) -> str:
+def skill_md(name: str, description: str = "Does a thing.", body: str = CONTEXT, extra: str = "") -> str:
     return f"---\nname: {name}\ndescription: {description}\n{extra}---\n\n# {name}\n\n{body}"
 
 
@@ -117,18 +109,14 @@ def test_absolute_path(hub):
 
 
 def test_vendored_without_notice(hub):
-    make_skill(
-        hub, "alpha", extra='metadata:\n  upstream: "org/repo@abc skills/alpha v1"\n'
-    )
+    make_skill(hub, "alpha", extra='metadata:\n  upstream: "org/repo@abc skills/alpha v1"\n')
     assert any("THIRD_PARTY_NOTICES.md" in m for m in messages(run_hub(hub)))
     write(hub / "THIRD_PARTY_NOTICES.md", "- alpha\n")
     assert run_hub(hub).items == []
 
 
 def test_instruction_and_agent_checks(hub):
-    write(
-        hub / "instructions" / "x.instructions.md", "---\nname: x\n---\n" + "- l\n" * 26
-    )
+    write(hub / "instructions" / "x.instructions.md", "---\nname: x\n---\n" + "- l\n" * 26)
     write(hub / "agents" / "copilot" / "p.agent.md", "---\nname: p\n---\n")
     errors = messages(run_hub(hub))
     assert any("applyTo" in m for m in errors)
@@ -172,9 +160,7 @@ def test_valid_repo(tmp_path, hub_skills):
 def test_repo_skill_may_link_outside_its_folder(tmp_path, hub_skills):
     repo = make_repo(tmp_path / "repo")
     body = "See [rules](../../../AGENTS.md).\n"
-    write(
-        repo / ".agents" / "skills" / "local" / "SKILL.md", skill_md("local", body=body)
-    )
+    write(repo / ".agents" / "skills" / "local" / "SKILL.md", skill_md("local", body=body))
     assert run_repo(repo, hub_skills).items == []
 
 
@@ -199,9 +185,7 @@ def test_profile_without_plans(tmp_path, hub_skills):
 def test_name_collision(tmp_path, hub_skills):
     repo = make_repo(tmp_path / "repo")
     write(repo / ".agents" / "skills" / "alpha" / "SKILL.md", skill_md("alpha"))
-    assert any(
-        "collides with hub skill" in m for m in messages(run_repo(repo, hub_skills))
-    )
+    assert any("collides with hub skill" in m for m in messages(run_repo(repo, hub_skills)))
 
 
 def test_agents_md_length(tmp_path, hub_skills):
@@ -209,9 +193,7 @@ def test_agents_md_length(tmp_path, hub_skills):
     base = (repo / "AGENTS.md").read_text()
     write(repo / "AGENTS.md", base + "line\n" * 40)
     findings = run_repo(repo, hub_skills)
-    assert messages(findings) == [] and any(
-        "AGENTS.md" in m for m in messages(findings, "WARN")
-    )
+    assert messages(findings) == [] and any("AGENTS.md" in m for m in messages(findings, "WARN"))
     write(repo / "AGENTS.md", base + "line\n" * 60)
     assert any("max 60" in m for m in messages(run_repo(repo, hub_skills)))
 
@@ -234,6 +216,4 @@ def test_cli_exit_codes(hub, tmp_path, capsys):
 
 
 def test_default_hub_skills_is_checker_skills_folder():
-    assert os.path.realpath(checker.default_hub_skills()) == str(
-        CHECKER.parent.parent.parent.resolve()
-    )
+    assert os.path.realpath(checker.default_hub_skills()) == str(CHECKER.parent.parent.parent.resolve())

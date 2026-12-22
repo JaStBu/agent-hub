@@ -45,18 +45,13 @@ def run(hub, home, *args):
 
 
 def counts(result):
-    match = re.search(
-        r"ok=(\d+) changed=(\d+) removed=(\d+) skipped=(\d+)", result.stdout
-    )
+    match = re.search(r"ok=(\d+) changed=(\d+) removed=(\d+) skipped=(\d+)", result.stdout)
     assert match, result.stdout
     return dict(zip(("ok", "changed", "removed", "skipped"), map(int, match.groups())))
 
 
 def snapshot(home):
-    return sorted(
-        (str(p.relative_to(home)), os.readlink(p) if p.is_symlink() else "")
-        for p in home.rglob("*")
-    )
+    return sorted((str(p.relative_to(home)), os.readlink(p) if p.is_symlink() else "") for p in home.rglob("*"))
 
 
 EXPECTED_LINKS = {
@@ -122,9 +117,7 @@ def test_own_link_with_wrong_target_is_replaced(hub, home):
     (home / ".agents" / "skills" / "alpha").symlink_to(hub / "skills" / "beta")
     result = run(hub, home)
     assert counts(result)["changed"] == 5
-    assert os.readlink(home / ".agents" / "skills" / "alpha") == str(
-        hub / "skills" / "alpha"
-    )
+    assert os.readlink(home / ".agents" / "skills" / "alpha") == str(hub / "skills" / "alpha")
 
 
 def test_stale_own_link_is_pruned(hub, home):
