@@ -6,6 +6,8 @@ import pytest
 
 CHECKER = Path(__file__).resolve().parent.parent / "skills" / "docs-audit" / "scripts" / "check_agent_setup.py"
 spec = importlib.util.spec_from_file_location("check_agent_setup", CHECKER)
+if spec is None or spec.loader is None:
+    raise ImportError(f"Cannot load checker from {CHECKER}")
 checker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checker)
 

@@ -47,7 +47,7 @@ def run(hub, home, *args):
 def counts(result):
     match = re.search(r"ok=(\d+) changed=(\d+) removed=(\d+) skipped=(\d+)", result.stdout)
     assert match, result.stdout
-    return dict(zip(("ok", "changed", "removed", "skipped"), map(int, match.groups())))
+    return dict(zip(("ok", "changed", "removed", "skipped"), map(int, match.groups()), strict=True))
 
 
 def snapshot(home):
