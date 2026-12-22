@@ -1,6 +1,6 @@
 # agent-hub concept
 
-Status: draft, 2026-12-22. Phase 1 is planned in detail in [plans/phase-1.md](plans/phase-1.md). Phase 2 is only an outline and will be refined after Phase 1.
+Status: Phase 1 implemented on 2026-12-22. Phase 2 is only an outline and will be refined next.
 
 ## Goals
 
