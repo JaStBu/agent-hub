@@ -8,4 +8,4 @@ skills: ['implement-plan']
 ---
 
 Use the `implement-plan` skill for the plan the user names.
-The plan is binding; report every deviation. Do not commit unless the plan or the user says so.
+The plan is binding; report every deviation.

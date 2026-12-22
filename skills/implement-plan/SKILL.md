@@ -26,7 +26,8 @@ license: MIT
 
 - **The plan is binding.** Deviate only if a step is technically infeasible, and justify every deviation in the final report.
 - Change only the files the plan lists. Install no dependencies the plan does not list.
-- No commits, branch changes or other git writes unless the plan or the user says so.
+- No git writes beyond the commits below (no branch changes, no push) unless the plan or the user says so.
+- Never commit on the default branch: if it is checked out, switch to the branch the plan names, else ask (headless: stop and report).
 - Leave no temporary files behind.
 - Never weaken, skip or delete tests to make them pass.
 - If the code contradicts the plan or the docs, follow the code, say so, and note it in the report.
@@ -34,16 +35,17 @@ license: MIT
 ## Procedure
 
 1. Create one todo per plan phase; keep it updated (`in_progress` before, `done` after).
-2. Per phase: make the changes, then run the phase's checks. On failure, analyse and fix the cause, at most 3 attempts per error. If still failing, stop and report (interactive: ask how to proceed).
+2. Per phase: make the changes, then run the phase's checks; once they pass, commit the phase (message names it). On failure, analyse and fix the cause, at most 3 attempts per error. If still failing, stop and report (interactive: ask how to proceed).
 3. After the last phase: run every command from the profile `Checks` (else the plan's *Verification* commands) and each verification step. Manual steps: list them for the user.
 4. Apply the plan's *Documentation impact*: update the `Architecture` doc, README and other named docs so they describe the resulting behaviour, self-contained.
 5. **Reference search:** search the repo for the plan's file name (e.g. `version-flag.md`), excluding the plan itself. Remove every reference in code, comments, tests, configuration and docs. Do not delete the plan file; it is removed before merge.
+6. Commit the changes from steps 3–5.
 
 ## Final report
 
 Reply with these sections:
 
-1. **Changes per phase**: files and functions.
+1. **Changes per phase**: files, functions and commit hash.
 2. **Checks**: each command with its result, including the test count.
 3. **Verification**: the result of each step; manual steps marked as pending for the user.
 4. **Reference search**: command and result (expected: no matches outside the plan).

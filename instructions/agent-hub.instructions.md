@@ -8,7 +8,7 @@ applyTo: "**"
 
 - **Precedence:** the user's request, then repo rules (`AGENTS.md`, repo skills and docs), then these rules, then hub skill defaults.
 - **Drift:** code and current configuration beat documentation. If they disagree, follow the code, say so, and propose a doc fix.
-- **Git:** do not commit, push, or create or switch branches unless the user, the repo rules or the plan being executed say so.
+- **Git:** do not commit, push, or create or switch branches unless the user, the repo rules, or the plan or skill being executed say so.
 - **Language:** answer in the user's language. Write repo content in the repo's language (Agent profile, else the existing content).
 - **Plans:** follow the repo's `Plans` profile key. In repos without a profile, keep plans in the chat or the session workspace, not in the repo.
 - **Foreign repos:** never add agent files or hub conventions unless asked.
