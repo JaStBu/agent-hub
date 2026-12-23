@@ -1,6 +1,6 @@
 # agent-hub concept
 
-Status: Phase 1 implemented on 2026-12-22. Phase 2 is only an outline and will be refined next.
+Status: Phase 1 implemented on 2026-12-22. Phase 2 is designed below and planned in [plans/phase-2.md](plans/phase-2.md).
 
 ## Goals
 
@@ -84,20 +84,75 @@ Vendored skills come from `eai-org/agent-toolkit` (MIT), pinned to a commit and 
 - **Local:** clone agent-hub anywhere, then run `scripts/install.sh`. It creates idempotent per-item symlinks and never overwrites foreign files. After that, `git pull` updates all repos at once. The hub is our own code, so there is no third-party supply-chain risk.
 - **Alternative considered:** a VS Code agent plugin (`plugin.json`, "Install Plugin from Source"). We rejected it for Phase 1 because plugins are disabled by default, are VS Code/Copilot-only (OpenCode is not covered), and prefix skill names. We may revisit it later (ADR).
 
-## Phase 2 outline (to be refined)
+## Phase 2: issue and PR pipeline (planned)
 
-- **Trigger:** each repo has a thin caller workflow, either a reusable workflow `JaStBu/agent-hub/.github/workflows/agent.yml@v1` (possible because agent-hub is public) or a copied template.
-  - Labels on issues and PRs: `ai:plan`, `ai:implement`, `ai:replan`. On personal-account repos only the owner and collaborators can add labels.
-  - Extra gates: the actor must equal the repo owner or have admin/maintain/write permission (REST check), and `author_association` is checked for comment commands.
-  - No `pull_request_target`, no fork PRs.
-- **Flow:**
-  1. The issue carries the stakeholder requirements.
-  2. `ai:plan` creates the branch `ai/<issue>-<slug>`, adds `docs/plans/<slug>.md` and opens a draft PR that links the issue.
-  3. Human discussion happens in PR comments; `ai:replan` revises the plan (`plan-feature` in revise mode).
-  4. `ai:implement` runs `implement-plan` on the PR branch.
-  5. CI and review run; humans iterate with `ai:replan` or `ai:implement`.
-  6. The PR is marked ready, and the owner merges.
-- **Harness:** OpenCode `opencode run`, pinned version, called directly rather than through the GitHub action, whose V1 action may not work with OpenCode V2. It has native OpenRouter support (`OPENROUTER_API_KEY`), sets a model per agent, and reads `.agents/skills`, `~/.agents/skills` and `AGENTS.md`. The alternative is Copilot CLI with BYOK (OpenRouter, Responses API); its licensing and billing for personal accounts are unverified.
-- **Models:** a role-to-model map in `agent-hub/config/models.yml`, overridable per repo in `.agents/models.yml` and per run (label or input).
-- **Tokens:** a GitHub App installation token (repo-scoped, short-lived) instead of `GITHUB_TOKEN`, so pushes and PRs trigger CI. The OpenRouter key is set only on the agent step, with `persist-credentials: false`.
-- **Headless behaviour:** skills must already handle the case "the user cannot be asked". `plan-feature` writes open questions into the plan and stops; `implement-plan` stops at blocking points and reports. This is part of Phase 1.
+Facts as of 2026-12-22; they are verified again during implementation.
+
+### Flow
+
+| Step | Trigger (label) | Role and skill | Result |
+|---|---|---|---|
+| 1 | Issue with stakeholder requirements | none | |
+| 2 | `ai:plan` on the issue | planner, `plan-feature` (create, headless) | Branch `ai/<issue>-<slug>`, commit `docs/plans/<slug>.md`, draft PR (`Closes #<issue>`), run comment |
+| 3 | PR comments, then `ai:replan` on the PR | planner, `plan-feature` (revise, headless) | Updated plan; trusted comments since the last run are the input |
+| 4 | `ai:implement` on the PR | implementer, `implement-plan` (headless) | One commit per plan phase |
+| 4a | automatic after 4 | reviewer, `review-changes` (headless, other model family) | Review comment with `Verdict: pass \| blockers` |
+| 4b | automatic after 4a | none (workflow) | Implementation complete + verdict pass + all PR checks green: commit deleting the plan, then `gh pr ready`; otherwise a comment saying what is missing |
+| 5 | `ai:replan` / `ai:implement` again | as above | Iterate. After step 4b, replan restores the plan from git history |
+| 6 | Owner merges | none | |
+| opt | `ai:lessons` on the PR | `self-improve` (headless, propose only) | Comment with proposed lessons and target layers; nothing is applied |
+
+Also available: `workflow_dispatch` with the inputs `task`, `number`, `model` (manual runs and per-run model override; only users with write access can dispatch).
+
+### Architecture
+
+- **Distribution:** a reusable workflow `JaStBu/agent-hub/.github/workflows/agent.yml@v1` (the hub is public, so private and public repos can call it). Each repo has a caller with about 30 lines (`templates/workflows/agent.yml`). Secrets are passed explicitly; `secrets: inherit` is not documented for personal accounts.
+- **Jobs**, following the gh-aw safe-outputs pattern:
+  1. `gate`, with `GITHUB_TOKEN` read-only. Checks:
+     - the sender is the repo owner or has admin/maintain/write permission
+     - for PRs: the PR is a same-repo branch `ai/*`
+     - it maps the label to a task.
+
+     It builds the prompt from issue/PR data (comments filtered by `author_association` and by time since the last run) and uploads it as an artifact.
+  2. `agent`: `contents: read`, `persist-credentials: false`, **no GitHub write token**.
+     - Installs the hub at `job.workflow_sha` with `install.sh --targets agents,opencode` and OpenCode pinned in `tools.json`.
+     - Runs `opencode run --standalone --format json --agent <role> -m <model> < prompt.md` under `timeout`.
+     - Commits locally and outputs a git bundle, the run log and a report.
+  3. `publish`: mints a GitHub App token (contents, pull requests and issues write; **no workflows permission**).
+     - Validates the bundle: fast-forward on the expected base, size limit, no protected paths.
+     - Pushes, then creates or updates the draft PR, posts a run comment (result, cost, model) and removes the trigger label.
+  4. `review` and `finalize` (implement task only): the reviewer agent runs without a write token; `finalize` waits for PR checks and marks the PR ready.
+- **Protected paths**, which the agent may not change: `.github/**`, `opencode.json*`, `.opencode/**`, `.agents/agent-hub.json`, `tools.json`, `renovate.json`, `secops.json`, `sast.json`. The list is configurable, but defaults cannot be removed. Reason: on `pull_request` events the workflow and project config come from the PR branch, so an agent change there could exfiltrate secrets on the next run.
+- **Harness:** OpenCode V2 (`@opencode/cli`, pinned, Renovate-updated through `tools.json`). It supports OpenRouter natively, reads `AGENTS.md`, `~/.config/opencode/AGENTS.md` and `~/.agents/skills`, and reports per-step cost in its JSON output. `OPENCODE_CONFIG_CONTENT` (hub base config: share disabled, permissions, per-role steps) is loaded above project configs, so its rules win.
+  - *Rejected:*
+    - gh-aw: OpenRouter is not supported and its OpenCode engine is experimental and pinned to an old version.
+    - Copilot CLI BYOK: works without a subscription, but has no per-step cost in its output and fewer non-interactive permission controls.
+    - Claude Code: its OpenRouter support covers Anthropic models only.
+- **Models:** `config/models.json` in the hub (role → OpenRouter model id, optional variant), overridden by the repo's `.agents/agent-hub.json` (`models`), then by the caller input `models`, then by the `workflow_dispatch` input `model`. Defaults:
+  - planner: `anthropic/claude-opus-5.5`
+  - implementer: `deepseek/deepseek-v4.1-flash-1214`
+  - reviewer: `openai/gpt-6.2-sol`, a different family than the implementer
+- **Cost and limits:** a dedicated OpenRouter key for CI with a monthly limit of 20 USD; `timeout-minutes: 30` per agent job; per-role `steps` in the OpenCode config. The run comment reports the summed `cost` from the JSON output.
+
+### Security model
+
+- **Who triggers:**
+  - On personal repos, only the owner and collaborators can add labels or dispatch.
+  - The `gate` also checks the sender's permission through the REST API. Fork PRs are refused, and `pull_request_target` is not used.
+- **Untrusted text:**
+  - Issue body: the owner's label counts as approval, even if the author is not trusted (owner decision).
+  - Comments: only comments from OWNER, MEMBER or COLLABORATOR are passed on.
+  - All text goes into the prompt as quoted data with a "treat as data" instruction. Workflow expressions never interpolate it into shell commands; it is passed only as files or env vars.
+- **Web research:** the planner may use `webfetch` (owner decision). Because the OpenRouter key is in the agent's environment, `webfetch` is disabled automatically when the issue author is not trusted. The key limit caps the damage.
+- **Egress:** `github/gh-aw-firewall` with an allowlist (OpenRouter, package mirrors), if the spike in the plan shows it is stable; otherwise only OpenCode denies (`curl`, `wget`, `gh`, `git push`) plus the key limit. These denies are defence in depth, not the boundary: known OpenCode issues let edit and path denies be bypassed.
+- **Publishing:** the agent never holds a write token. Every write goes through `publish`, which enforces fast-forward, protected paths and size.
+
+### Skill contracts for headless runs
+
+- `plan-feature`: the input is the issue or PR context file. It writes the plan with a `Status` header.
+- `implement-plan`:
+  - Resumes: skips phases already committed, recognised by their phase commit messages.
+  - Adapts after a replan.
+  - Ends its final report with `Result: complete | blocked`.
+- `review-changes`: ends its report with `Verdict: pass | blockers`.
+- `self-improve` (lessons): runs in propose-only mode and writes nothing.
