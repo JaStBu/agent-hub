@@ -1,0 +1,8 @@
+{
+  "roles": {
+    "planner": { "model": "openrouter/anthropic/claude-opus-5.5" },
+    "implementer": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1214" },
+    "reviewer": { "model": "openrouter/openai/gpt-6.2-sol" },
+    "lessons": { "model": "openrouter/anthropic/claude-opus-5.5" }
+  }
+}

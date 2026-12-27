@@ -10,7 +10,7 @@ Design and contracts: [docs/concept.md](docs/concept.md). Daily workflow: [docs/
 |---|---|---|
 | L0 Personal rules | `instructions/` | precedence, code beats docs, git safety, language, self-improve trigger |
 | L1 Generic skills | `skills/` | plan, implement, review, research, ADR, docs, self-improve |
-| L1a Role agents | `agents/copilot/` | `planner`, `implementer`, `reviewer` |
+| L1a Role agents | `agents/copilot/`, `agents/opencode/` | `planner`, `implementer`, `reviewer`; `lessons` (OpenCode only) |
 | L2 Repo index | repo `AGENTS.md` | purpose, hard rules, `## Agent profile`, docs index |
 | L3–L5 | repo `docs/`, `.agents/docs/skills/`, `.agents/skills/` | repo docs, skill extensions, repo-only skills |
 
@@ -23,7 +23,7 @@ agent-hub/scripts/install.sh                         # create the links
 ```
 
 - Only symlinks are created; foreign files and links pointing elsewhere are skipped, never overwritten. A second run reports `changed=0`.
-- Targets (`--targets`, default `agents,copilot,opencode`): `agents` → `~/.agents/skills/<name>`; `copilot` → `~/.copilot/instructions/` and `~/.copilot/agents/`; `opencode` → `~/.config/opencode/AGENTS.md`; `copilot-skills` (opt-in) → `~/.copilot/skills/<name>`.
+- Targets (`--targets`, default `agents,copilot,opencode`): `agents` → `~/.agents/skills/<name>`; `copilot` → `~/.copilot/instructions/` and `~/.copilot/agents/`; `opencode` → `~/.config/opencode/AGENTS.md` and `~/.config/opencode/agents/`; `copilot-skills` (opt-in) → `~/.copilot/skills/<name>`.
 - Update with `git pull`. Remove with `scripts/install.sh --uninstall`, which deletes only links into this hub.
 - Reload VS Code afterwards and start a new chat.
 - **Verified (2026-12-22, VS Code Copilot agent mode):** with the default targets each skill is listed exactly once, in `~/Code` repos and in a folder outside them. The L0 instructions apply and the three agents are selectable. `copilot-skills` is therefore not needed. OpenCode was not tested.

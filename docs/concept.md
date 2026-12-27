@@ -33,7 +33,7 @@ Status: Phase 1 implemented on 2026-12-22. Phase 2 is designed below and planned
 |---|---|---|---|
 | L0 Personal rules | `agent-hub/instructions/agent-hub.instructions.md`, linked to `~/.copilot/instructions/` and `~/.config/opencode/AGENTS.md` | At most 25 lines: precedence, code beats docs, git safety, language, plan default, self-improve trigger | every session, every repo |
 | L1 Generic skills | `agent-hub/skills/<name>/`, linked to `~/.agents/skills/<name>` | Process knowledge (plan, implement, review, research, ADR, docs, self-improve) | only name and description are always loaded; the body on demand |
-| L1a Role agents | `agent-hub/agents/copilot/*.agent.md`, linked to `~/.copilot/agents/` | planner, implementer and reviewer with a model preference, each a thin wrapper around a skill | when selected |
+| L1a Role agents | `agent-hub/agents/copilot/*.agent.md` → `~/.copilot/agents/`; `agent-hub/agents/opencode/*.md` → `~/.config/opencode/agents/` | planner, implementer and reviewer (OpenCode: also lessons), each a thin wrapper around a skill | when selected |
 | L2 Repo index | `AGENTS.md` | At most 60 lines: purpose, hard rules, `## Agent profile`, docs index | every session in the repo |
 | L3 Repo docs | `docs/**` or `.agents/docs/**` | Architecture, pitfalls, ADRs, conventions | via the index, on demand |
 | L4 Skill extensions | `.agents/docs/skills/<skill>.md` | Repo-specific additions to one generic skill | only when that skill runs |

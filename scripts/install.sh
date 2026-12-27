@@ -11,7 +11,7 @@ Targets (comma-separated, default: agents,copilot,opencode):
   agents          skills/<name>          -> ~/.agents/skills/<name>
   copilot         instructions + agents  -> ~/.copilot/instructions/, ~/.copilot/agents/
   copilot-skills  skills/<name>          -> ~/.copilot/skills/<name>   (opt-in)
-  opencode        instructions           -> ~/.config/opencode/AGENTS.md
+  opencode        instructions + agents  -> ~/.config/opencode/AGENTS.md, ~/.config/opencode/agents/
 
 Options:
   --dry-run    print the actions, change nothing
@@ -156,9 +156,12 @@ if has_target copilot; then
   fi
 fi
 if has_target opencode; then
-  prune_in "$HOME/.config/opencode/AGENTS.md"
-  if [ "$UNINSTALL" -eq 0 ] && [ -f "$INSTR" ]; then
-    link_one "$INSTR" "$HOME/.config/opencode/AGENTS.md"
+  prune_in "$HOME/.config/opencode/AGENTS.md" "$HOME"/.config/opencode/agents/*
+  if [ "$UNINSTALL" -eq 0 ]; then
+    if [ -f "$INSTR" ]; then
+      link_one "$INSTR" "$HOME/.config/opencode/AGENTS.md"
+    fi
+    link_files "$HUB/agents/opencode" ".md" "$HOME/.config/opencode/agents"
   fi
 fi
 

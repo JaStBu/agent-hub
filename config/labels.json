@@ -1,0 +1,10 @@
+[
+  { "name": "ai:plan", "color": "1d76db", "description": "Trigger: plan this issue" },
+  { "name": "ai:replan", "color": "1d76db", "description": "Trigger: revise the plan from PR comments" },
+  { "name": "ai:implement", "color": "0e8a16", "description": "Trigger: implement the plan, review and mark ready" },
+  { "name": "ai:lessons", "color": "5319e7", "description": "Trigger: propose lessons from review comments" },
+  { "name": "ai:running", "color": "fbca04", "description": "Status: an AI run is in progress" },
+  { "name": "ai:needs-input", "color": "d4c5f9", "description": "Status: the plan has open questions" },
+  { "name": "ai:blocked", "color": "e99695", "description": "Status: not ready, see the run comment" },
+  { "name": "ai:failed", "color": "b60205", "description": "Status: the run failed, see the logs" }
+]
