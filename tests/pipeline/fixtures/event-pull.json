@@ -1,0 +1,12 @@
+{
+  "action": "labeled",
+  "label": { "name": "ai:replan" },
+  "pull_request": {
+    "number": 8,
+    "state": "open",
+    "head": { "ref": "ai/7-version-flag", "sha": "aaaa", "repo": { "full_name": "octo/repo" } },
+    "base": { "ref": "main" }
+  },
+  "repository": { "full_name": "octo/repo", "default_branch": "main", "owner": { "login": "octo" } },
+  "sender": { "login": "octo", "type": "User" }
+}

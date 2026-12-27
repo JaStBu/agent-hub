@@ -132,9 +132,7 @@ def write_json(path: Path, data) -> None:
 
 
 MODELS = {
-    "roles": {
-        role: {"model": "openrouter/a/b#high"} for role in ("planner", "implementer", "reviewer", "lessons")
-    }
+    "roles": {role: {"model": "openrouter/a/b#high"} for role in ("planner", "implementer", "reviewer", "lessons")}
 }
 LABEL = {"name": "ai:plan", "color": "1d76db", "description": "Plan"}
 

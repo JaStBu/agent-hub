@@ -1,0 +1,9 @@
+{"type":"step_start","timestamp":1,"sessionID":"ses_1","part":{"id":"prt_1","messageID":"msg_1","type":"step-start"}}
+{"type":"text","timestamp":2,"sessionID":"ses_1","part":{"id":"prt_2","messageID":"msg_1","type":"text","text":"Working on it.\nResult: blocked"}}
+{"type":"tool_use","timestamp":3,"sessionID":"ses_1","part":{"id":"call_1","type":"tool","tool":"shell","state":{"status":"completed","input":{},"output":"ok"}}}
+{"type":"step_finish","timestamp":4,"sessionID":"ses_1","part":{"id":"prt_3","messageID":"msg_1","type":"step-finish","reason":"tool-calls","cost":0.0125,"tokens":{"input":1000,"output":50,"reasoning":10,"cache":{"read":5,"write":7}}}}
+{"type":"brand_new_event","timestamp":5,"sessionID":"ses_1","part":null}
+not json
+{"type":"text","timestamp":6,"sessionID":"ses_1","part":{"id":"prt_4","messageID":"msg_2","type":"text","text":"## Final report\n\nAll phases done."}}
+{"type":"text","timestamp":7,"sessionID":"ses_1","part":{"id":"prt_5","messageID":"msg_2","type":"text","text":"**Result: complete**"}}
+{"type":"step_finish","timestamp":8,"sessionID":"ses_1","part":{"id":"prt_6","messageID":"msg_2","type":"step-finish","reason":"stop","cost":0.0025,"tokens":{"input":200,"output":20,"reasoning":0,"cache":{"read":0,"write":0}}}}

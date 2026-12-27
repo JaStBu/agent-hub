@@ -1,11 +1,11 @@
 {
-  "paths": ["scripts", "tests"],
+  "paths": ["pipeline", "scripts", "tests"],
   "checks": {
     "ruff": {},
     "ruff-format": {},
     "mypy": {
       "mode": "extend",
-      "paths": ["tests"],
+      "paths": ["pipeline", "tests"],
       "setup": "uv sync --frozen"
     },
     "semgrep": {}
