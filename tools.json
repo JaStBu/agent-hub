@@ -4,5 +4,15 @@
     "packageName": "JaStBu/sast-hub",
     "digest": "0fced9d093ca296fa332a598c2254b17b5ffa2e1",
     "version": "v1.3.0"
+  },
+  "opencode": {
+    "datasource": "npm",
+    "packageName": "@opencode/cli",
+    "version": "2.6.7"
+  },
+  "gh-aw-firewall": {
+    "datasource": "github-releases",
+    "packageName": "github/gh-aw-firewall",
+    "version": "v0.30.3"
   }
 }

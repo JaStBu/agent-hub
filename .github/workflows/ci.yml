@@ -23,7 +23,9 @@ jobs:
       - name: shellcheck
         run: uvx --from shellcheck-py shellcheck scripts/*.sh skills/*/scripts/*.sh
       - name: actionlint
-        run: uvx --from actionlint-py actionlint
+        run: |
+          uvx --from actionlint-py actionlint
+          uvx --from actionlint-py actionlint templates/workflows/*.yml
 
   sast:
     runs-on: ubuntu-latest

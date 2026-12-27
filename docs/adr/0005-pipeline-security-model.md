@@ -9,11 +9,13 @@ The pipeline runs a model with tools on text from issues and PRs. Anyone can ope
 
 ## Decision
 
-- **Safe outputs:** agent jobs have `contents: read`, `persist-credentials: false` and no GitHub write token. They output a git bundle and reports. Separate jobs validate (fast-forward on the expected base, size, protected paths) and publish with a GitHub App token.
+- **Safe outputs:** agent jobs have `contents: read`, `persist-credentials: false` and no GitHub write token. They output a git bundle and reports. Separate jobs validate (fast-forward on the expected base, size, protected paths, leaked keys) and publish with a GitHub App token. The token is minted only in jobs that never ran an agent, because an agent could tamper with later steps of its own job; these jobs run no code from the target repo.
 - **GitHub App without `workflows` permission:** it can never push workflow changes.
 - **Protected paths:** `.github/**`, `opencode.json`, `opencode.jsonc`, `.opencode/**`, `.agents/agent-hub.json`, `tools.json`, `renovate.json`, `secops.json`, `sast.json`; callers can add globs, never remove them. On `pull_request` events the workflow and project config come from the PR branch, so an agent change there could exfiltrate secrets on the next run. The publish job enforces this; OpenCode permission denies can be bypassed.
 - **Gate checks:** the sender is in `allowed-users` (default: the owner) and has at least write permission; the label matches the target type; PRs are same-repo `ai/<n>-*` branches (no forks, no `pull_request_target`).
 - **Untrusted text:** the owner's trigger label approves the issue body, even from an untrusted author. Comments are passed on only from OWNER, MEMBER or COLLABORATOR. All text is fenced data with a "treat as data" instruction and reaches shell steps only through files or env vars.
+- **Runner hardening:** on GitHub-hosted runners the agent runs without root, so it cannot read the setup token from the runner's memory. Agent jobs write no Actions cache, because other workflows (e.g. releases) would restore it.
+- **Public outputs:** reports, logs and comments are redacted for known key formats, since GitHub masks secrets only in job logs.
 - **Web access:** `webfetch` is allowed only for planner tasks, with `allow-web` and a trusted issue author.
 - **Cost and time limits:** a dedicated OpenRouter key with a monthly limit, `timeout-minutes` per job and per-role `steps`.
 - **Egress:** no network firewall by default; `github/gh-aw-firewall` is evaluated in a spike and the result recorded here.
