@@ -1,6 +1,32 @@
 # Issue and PR pipeline
 
-Setup and operations are added with the pipeline. See [concept](concept.md) for the flow and [ADR-0005](adr/0005-pipeline-security-model.md) for the security model.
+A label-triggered agent plans, implements and reviews changes on issues and pull requests. See [concept](concept.md) for the flow and [ADR-0005](adr/0005-pipeline-security-model.md) for the security model.
+
+## Setup
+
+Once per account:
+
+1. **GitHub App:** Settings → Developer settings → GitHub Apps → *New GitHub App*.
+   - Name of your choice (e.g. `<account>-agent`), any homepage URL.
+   - Webhook: clear *Active*.
+   - Repository permissions: *Contents*, *Issues* and *Pull requests* read and write (*Metadata* read is implied). **Never grant *Workflows*.**
+   - Installable *Only on this account*.
+2. On the app page, note the **Client ID** and *Generate a private key* (downloads a `.pem` file).
+3. *Install App* → your account → *Only select repositories* → the repos that use the pipeline.
+4. **OpenRouter:** create a key used only for CI, with a credit limit (20 USD) that resets monthly.
+
+Per repository:
+
+5. Settings → Secrets and variables → Actions:
+   - secret `AGENT_APP_PRIVATE_KEY`: the whole content of the `.pem` file (delete the file afterwards)
+   - secret `OPENROUTER_API_KEY`: the CI key
+   - variable `AGENT_APP_CLIENT_ID`: the Client ID
+6. Settings → Actions → General:
+   - fork pull request workflows: *Require approval for all external contributors*
+   - workflow permissions: *Read repository contents and packages permissions*
+7. Add an `AGENTS.md` with an [Agent profile](concept.md#contracts) (`Plans` must be a path pattern) and copy [templates/workflows/agent.yml](../templates/workflows/agent.yml) to `.github/workflows/agent.yml`.
+   - If the checks need extra tools, pass a `setup` script. It replaces the default `uv sync --locked`. A read token for private tools goes into the secret `SETUP_TOKEN`, which only the setup script sees.
+8. Merge to the default branch, then Actions → *agent* → *Run workflow* with task `setup-labels`.
 
 ## Verified facts
 
