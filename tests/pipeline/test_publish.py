@@ -190,3 +190,6 @@ def test_summarize_checks():
     statuses = [{"context": "ext", "state": "failure"}, {"context": "slow", "state": "pending"}]
     assert publish.summarize_checks(runs, statuses, "99") == (["lint", "slow"], ["cancelled", "ext"], 6)
     assert publish.summarize_checks([runs[-1]], [], "99") == ([], [], 0)
+    earlier = run("agent / agent", "completed", "failure", run_id=50)
+    assert publish.summarize_checks([runs[-1], earlier], [], "99") == ([], [], 0)
+    assert publish.summarize_checks([earlier], [], "99") == ([], ["agent / agent"], 1)

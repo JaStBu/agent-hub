@@ -186,11 +186,22 @@ def summarize_checks(
     statuses: list[dict[str, Any]],
     own_run_id: str,
 ) -> tuple[list[str], list[str], int]:
-    """Return (pending, failed, total) of a commit's checks, without the jobs of this workflow run."""
+    """Return (pending, failed, total) of a commit's checks, without this pipeline's own jobs.
+
+    Earlier pipeline runs leave check runs on the same commit. Their jobs are named
+    ``<caller job> / <job>`` like the current run's, so that prefix identifies them.
+    """
     own = f"/actions/runs/{own_run_id}/"
+    prefixes = tuple(
+        {
+            run["name"].split(" / ")[0] + " / "
+            for run in check_runs
+            if own in (run.get("details_url") or "") and " / " in run["name"]
+        }
+    )
     states: list[tuple[str, str | None]] = []
     for run in check_runs:
-        if own in (run.get("details_url") or ""):
+        if own in (run.get("details_url") or "") or run["name"].startswith(prefixes):
             continue
         states.append((run["name"], run.get("conclusion") if run["status"] == "completed" else None))
     for status in statuses:
