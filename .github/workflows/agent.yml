@@ -388,6 +388,13 @@ jobs:
           status=0
           if [ "$EGRESS" = firewall ] && [ "$WEB" != true ]; then
             env_file="$RUNNER_TEMP/firewall.env"
+            # Runs inside the firewall: without a working block, no model is started.
+            probe='command -v curl > /dev/null || { echo "egress probe: curl is missing" >&2; exit 3; }
+              if curl -fsS --max-time 15 -o /dev/null https://example.com 2> /dev/null; then
+                echo "egress probe: example.com is reachable, the firewall is not effective" >&2; exit 3
+              fi
+              echo "egress probe: example.com is blocked" >&2
+              '
             (
               umask 077
               for name in OPENROUTER_API_KEY OPENCODE_CONFIG_CONTENT AGENT_HUB_HEADLESS OPENCODE_DISABLE_AUTOUPDATE \
@@ -404,7 +411,7 @@ jobs:
               --mount "$RUNNER_TEMP/agent-output:$RUNNER_TEMP/agent-output:rw" \
               --mount "$HOME/.agents:$HOME/.agents:ro" \
               --mount "$HOME/.config/opencode:$HOME/.config/opencode:ro" \
-              -- bash -c "$command" || status=$?
+              -- bash -c "$probe$command" || status=$?
             rm -f "$env_file"
           else
             if [ "$EGRESS" = firewall ]; then
