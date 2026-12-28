@@ -64,6 +64,7 @@ def test_render_comment():
     assert report.parse_marker(body) == {**fields, "task": "implement"}
     assert "`openrouter/a/b`" in body and "$0.0150" in body and "https://x/runs/5" in body
     assert "All phases done." in body
+    assert "(1212 in, 70 out)" in body
 
 
 def test_comment_is_bounded_and_redacted():

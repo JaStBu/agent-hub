@@ -140,7 +140,9 @@ def render_comment(
             f"<details open>\n<summary>Agent report</summary>\n\n{truncate(summary.message, MAX_MESSAGE)}\n\n</details>"
         )
     tokens = summary.tokens
-    usage = f" ({tokens.get('input', 0)} in, {tokens.get('output', 0)} out)" if tokens else ""
+    # With prompt caching, `input` alone is only the uncached remainder.
+    total_in = sum(tokens.get(key, 0) for key in ("input", "cache_read", "cache_write"))
+    usage = f" ({total_in} in, {tokens.get('output', 0)} out)" if tokens else ""
     parts.append(f"Model `{model}` · cost ${summary.cost:.4f}{usage} · [run]({run_url})")
     return redact("\n\n".join(parts)) + "\n"
 
