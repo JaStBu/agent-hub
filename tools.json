@@ -9,10 +9,5 @@
     "datasource": "npm",
     "packageName": "@opencode/cli",
     "version": "2.6.7"
-  },
-  "gh-aw-firewall": {
-    "datasource": "github-releases",
-    "packageName": "github/gh-aw-firewall",
-    "version": "v0.30.3"
   }
 }

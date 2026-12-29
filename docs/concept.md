@@ -144,7 +144,7 @@ Also available: `workflow_dispatch` with the inputs `task`, `number`, `model` (m
   - Comments: only comments from OWNER, MEMBER or COLLABORATOR are passed on.
   - All text goes into the prompt as quoted data with a "treat as data" instruction. Workflow expressions never interpolate it into shell commands; it is passed only as files or env vars.
 - **Web research:** the planner may use `webfetch` (owner decision). Because the OpenRouter key is in the agent's environment, `webfetch` is disabled automatically when the issue author is not trusted. The key limit caps the damage.
-- **Egress:** `github/gh-aw-firewall` with an allowlist (OpenRouter, package mirrors), if the spike in the plan shows it is stable; otherwise only OpenCode denies (`curl`, `wget`, `gh`, `git push`) plus the key limit. These denies are defence in depth, not the boundary: known OpenCode issues let edit and path denies be bypassed.
+- **Egress:** no network firewall (see [ADR-0005](adr/0005-pipeline-security-model.md)); OpenCode denies (`curl`, `wget`, `gh`, `git push`) plus the key limit. These denies are defence in depth, not the boundary: known OpenCode issues let edit and path denies be bypassed.
 - **Publishing:** the agent never holds a write token. Every write goes through `publish`, which enforces fast-forward, protected paths and size.
 
 ### Skill contracts for headless runs

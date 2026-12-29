@@ -39,10 +39,6 @@ on:
         description: How long to wait for the PR checks after the review
         type: number
         default: 20
-      egress:
-        description: none or firewall
-        type: string
-        default: none
       app-client-id:
         description: Client ID of the GitHub App that publishes results
         type: string
@@ -99,7 +95,6 @@ jobs:
       plans_pattern: ${{ steps.gate.outputs.plans_pattern }}
       model: ${{ steps.models.outputs.model }}
       review_model: ${{ steps.models.outputs.review_model }}
-      web: ${{ steps.models.outputs.web }}
       snapshot_at: ${{ steps.fetch.outputs.snapshot_at }}
     steps:
       - &checkout-hub
@@ -317,14 +312,12 @@ jobs:
           enable-cache: false
       - &install-tools
         name: Install agent-hub and OpenCode
-        id: tools
         if: steps.plan.outputs.blocked == ''
         run: |
           cd "$RUNNER_TEMP/agent-hub"
           bash scripts/install.sh --targets agents,opencode
           npm install --global --no-fund --no-audit "@opencode/cli@$(jq -er .opencode.version tools.json)"
           opencode --version
-          echo "firewall=$(jq -r '."gh-aw-firewall".version // ""' tools.json)" >> "$GITHUB_OUTPUT"
       - &setup-repo
         name: Set up the repo
         id: setup
@@ -339,18 +332,10 @@ jobs:
           elif [ -f uv.lock ]; then
             uv sync --locked
           fi
-      - &install-firewall
-        name: Install the egress firewall
-        if: steps.plan.outputs.blocked == '' && inputs.egress == 'firewall' && needs.gate.outputs.web != 'true'
-        uses: github/gh-aw-firewall@0b4068d2fa449668aaa535dd18ad37edfa368b7e # v0.30.3
-        with:
-          version: ${{ steps.tools.outputs.firewall }}
       - &drop-root
         # With root, the agent could read the setup token from the memory of the runner process.
         name: Drop root
-        if: >-
-          steps.plan.outputs.blocked == '' && runner.environment == 'github-hosted' &&
-          (inputs.egress != 'firewall' || needs.gate.outputs.web == 'true')
+        if: steps.plan.outputs.blocked == '' && runner.environment == 'github-hosted'
         run: |
           sudo sh -c 'chmod 600 /var/run/docker.sock 2>/dev/null; rm -f /etc/sudoers.d/runner'
           if sudo -n true 2>/dev/null; then
@@ -364,9 +349,7 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           ROLE: ${{ needs.gate.outputs.role }}
           MODEL: ${{ needs.gate.outputs.model }}
-          WEB: ${{ needs.gate.outputs.web }}
           PROMPT: prompt.md
-          EGRESS: ${{ inputs.egress }}
           TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
           CLOCK_START: ${{ steps.clock.outputs.start }}
         run: &run-agent |
@@ -380,45 +363,11 @@ jobs:
           if [ "$budget" -lt 60 ]; then
             budget=60
           fi
-          export PROMPT_FILE="$RUNNER_TEMP/agent-input/$PROMPT"
-          export RUN_FILE="$RUNNER_TEMP/agent-output/run.jsonl"
-          export RUN_TITLE="agent-hub ${TASK} #${NUMBER}"
-          # shellcheck disable=SC2016 # expanded by the inner shell, which may run inside the firewall
-          command='opencode run --standalone --format json --title "$RUN_TITLE" --agent "$ROLE" --model "$MODEL" < "$PROMPT_FILE" > "$RUN_FILE"'
           status=0
-          if [ "$EGRESS" = firewall ] && [ "$WEB" != true ]; then
-            env_file="$RUNNER_TEMP/firewall.env"
-            # Runs inside the firewall: without a working block, no model is started.
-            probe='command -v curl > /dev/null || { echo "egress probe: curl is missing" >&2; exit 3; }
-              if curl -fsS --max-time 15 -o /dev/null https://example.com 2> /dev/null; then
-                echo "egress probe: example.com is reachable, the firewall is not effective" >&2; exit 3
-              fi
-              echo "egress probe: example.com is blocked" >&2
-              '
-            (
-              umask 077
-              for name in OPENROUTER_API_KEY OPENCODE_CONFIG_CONTENT AGENT_HUB_HEADLESS OPENCODE_DISABLE_AUTOUPDATE \
-                PROMPT_FILE RUN_FILE RUN_TITLE ROLE MODEL; do
-                printf '%s=%s\n' "$name" "${!name}"
-              done > "$env_file"
-            )
-            timeout --kill-after=30s "${budget}s" sudo -E "$(command -v awf)" \
-              --allow-domains openrouter.ai,models.dev,pypi.org,files.pythonhosted.org,github.com \
-              --env-file "$env_file" \
-              --container-workdir "$GITHUB_WORKSPACE" \
-              --mount "$RUNNER_TEMP/agent-hub:$RUNNER_TEMP/agent-hub:ro" \
-              --mount "$RUNNER_TEMP/agent-input:$RUNNER_TEMP/agent-input:ro" \
-              --mount "$RUNNER_TEMP/agent-output:$RUNNER_TEMP/agent-output:rw" \
-              --mount "$HOME/.agents:$HOME/.agents:ro" \
-              --mount "$HOME/.config/opencode:$HOME/.config/opencode:ro" \
-              -- bash -c "$probe$command" || status=$?
-            rm -f "$env_file"
-          else
-            if [ "$EGRESS" = firewall ]; then
-              echo "::notice::Web access is allowed for this run, so the firewall is off."
-            fi
-            timeout --kill-after=30s "${budget}s" bash -c "$command" || status=$?
-          fi
+          timeout --kill-after=30s "${budget}s" \
+            opencode run --standalone --format json --title "agent-hub ${TASK} #${NUMBER}" \
+            --agent "$ROLE" --model "$MODEL" \
+            < "$RUNNER_TEMP/agent-input/$PROMPT" > "$RUNNER_TEMP/agent-output/run.jsonl" || status=$?
           echo "status=$status" >> "$GITHUB_OUTPUT"
 
       - name: Collect the changes
@@ -708,7 +657,6 @@ jobs:
       - *setup-uv
       - *install-tools
       - *setup-repo
-      - *install-firewall
       - *drop-root
       - name: Run the reviewer
         id: run
@@ -716,9 +664,7 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           ROLE: reviewer
           MODEL: ${{ needs.gate.outputs.review_model }}
-          WEB: 'false'
           PROMPT: review-prompt.md
-          EGRESS: ${{ inputs.egress }}
           TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
           CLOCK_START: ${{ steps.clock.outputs.start }}
         run: *run-agent

@@ -18,7 +18,7 @@ The pipeline runs a model with tools on text from issues and PRs. Anyone can ope
 - **Public outputs:** reports, logs and comments are redacted for known key formats, since GitHub masks secrets only in job logs.
 - **Web access:** `webfetch` is allowed only for planner tasks, with `allow-web` and a trusted issue author.
 - **Cost and time limits:** a dedicated OpenRouter key with a monthly limit, `timeout-minutes` per job and per-role `steps`.
-- **Egress:** no network firewall by default; `github/gh-aw-firewall` is evaluated in a spike and the result recorded here.
+- **Egress:** no network firewall. A spike with `github/gh-aw-firewall` v0.30.3 (2026-12-28, `ubuntu-latest` = 26.04) failed before the agent started: the release binary aborts with `Cannot safely protect host executables through recursive mount`, and `sudo -E` is ignored there. The OpenCode shell denies and the key limit remain. Revisit when a newer release starts on the runner image.
 
 ## Alternatives considered
 
