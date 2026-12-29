@@ -2,7 +2,7 @@
 
 Generic agent skills, role agents and personal rules, installed once into the home directory and reused in every repo. Repos add only repo-local knowledge. Works with VS Code + GitHub Copilot Chat (Copilot harness) and OpenCode. MIT licensed.
 
-Design and contracts: [docs/concept.md](docs/concept.md). Daily workflow: [docs/workflow.md](docs/workflow.md). Decisions: [docs/adr/](docs/adr/).
+Design and contracts: [docs/concept.md](docs/concept.md). Issue and PR pipeline: [docs/pipeline.md](docs/pipeline.md). Daily workflow: [docs/workflow.md](docs/workflow.md). Decisions: [docs/adr/](docs/adr/).
 
 ## Layer model
 
@@ -28,6 +28,13 @@ agent-hub/scripts/install.sh                         # create the links
 - Reload VS Code afterwards and start a new chat.
 - **Verified (2026-12-22, VS Code Copilot agent mode):** with the default targets each skill is listed exactly once, in `~/Code` repos and in a folder outside them. The L0 instructions apply and the three agents are selectable. `copilot-skills` is therefore not needed. OpenCode was not tested.
 
+## Pipeline
+
+A reusable workflow runs the same skills on issues and pull requests: add `ai:plan` to an issue, discuss the plan in the draft PR, then add `ai:implement`. A second model reviews; you merge.
+
+- Caller: copy [templates/workflows/agent.yml](templates/workflows/agent.yml); it uses `agent.yml@v1`.
+- Setup (GitHub App, secrets), labels, costs and troubleshooting: [docs/pipeline.md](docs/pipeline.md).
+
 ## Using the hub in a repo
 
 - **Index:** copy [templates/AGENTS.md](templates/AGENTS.md) and fill in the `## Agent profile`: `Checks`, `Plans`, optional `Architecture`, `ADRs`, `Content language`.
@@ -52,7 +59,7 @@ agent-hub/scripts/install.sh                         # create the links
 ## Checks
 
 ```sh
-python3 skills/docs-audit/scripts/check_agent_setup.py --hub .          # hub: budgets, names, links, notices
+python3 skills/docs-audit/scripts/check_agent_setup.py --hub .          # hub: budgets, names, links, notices, pipeline config
 python3 skills/docs-audit/scripts/check_agent_setup.py --repo <path>    # a repo: AGENTS.md, profile, repo skills
 uv run pytest && uvx --from git+https://github.com/JaStBu/sast-hub@v1 sast-hub run
 ```

@@ -1,6 +1,6 @@
 [project]
 name = "agent-hub"
-version = "0.1.0"
+version = "1.0.0"
 description = "Generic agent skills, instructions and tooling shared across repositories."
 readme = "README.md"
 license = "MIT"

@@ -19,3 +19,8 @@ Short guideline for feature development with GitHub Copilot in VS Code (Copilot 
 - **Living overview:** the `Architecture` doc describes what was actually built; the implementer updates it after each feature.
 - **Delete plans:** Copilot searches the workspace and may treat an old plan as current fact (outdated names, superseded decisions). Plans are committed on the feature branch and removed before merge.
 - **Headless:** `plan-feature` and `implement-plan` also run without a user (`headless` in the request or `AGENT_HUB_HEADLESS=1`): the planner writes open questions into the plan and stops with `Status: needs-input`; the implementer stops and reports at blocking points.
+
+## Pipeline variant
+
+The same steps run on GitHub: `ai:plan` on an issue (plan), PR comments and `ai:replan` (review the plan), `ai:implement` (implement and review by a second model), then you read the diff and merge. `ai:lessons` replaces `/self-improve` with proposals in a comment. Delete-before-merge of the plan is automatic. See [pipeline.md](pipeline.md).
+
