@@ -1,0 +1,926 @@
+# Reusable issue and PR pipeline. Setup and operations: docs/pipeline.md.
+#
+# Security model (docs/adr/0005-pipeline-security-model.md):
+# - `agent` and `review` run a model. They never see a GitHub write token or the app key.
+# - `start`, `publish`, `finalize`, `setup-labels` and `cleanup` hold an app token. They never
+#   execute files from the target repo and treat artifacts of the agent jobs as untrusted.
+# - Text from events reaches scripts only through files and environment variables.
+# - The pipeline package always runs from the hub checkout, so the target repo cannot shadow it.
+name: agent
+
+on:
+  workflow_call:
+    inputs:
+      models:
+        description: 'JSON object role -> model, e.g. {"planner": "openrouter/vendor/model"}'
+        type: string
+        default: ''
+      allowed-users:
+        description: Users who may start runs (comma-separated); empty means the repo owner
+        type: string
+        default: ''
+      allow-web:
+        description: Let the planner fetch web pages if the issue author is trusted
+        type: boolean
+        default: true
+      protected-paths:
+        description: Additional globs the agent must not change
+        type: string
+        default: ''
+      setup:
+        description: Shell script that prepares the repo; empty runs `uv sync --locked` if uv.lock exists
+        type: string
+        default: ''
+      timeout-minutes:
+        description: Time limit of an agent job
+        type: number
+        default: 30
+      checks-timeout-minutes:
+        description: How long to wait for the PR checks after the review
+        type: number
+        default: 20
+      app-client-id:
+        description: Client ID of the GitHub App that publishes results
+        type: string
+        required: true
+      runs-on:
+        type: string
+        default: ubuntu-latest
+      dispatch-task:
+        type: string
+        default: ''
+      dispatch-number:
+        type: string
+        default: ''
+      dispatch-model:
+        type: string
+        default: ''
+    secrets:
+      OPENROUTER_API_KEY:
+        required: true
+      AGENT_APP_PRIVATE_KEY:
+        required: true
+      SETUP_TOKEN:
+        description: Available to the setup script only
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-${{ github.repository }}-${{ github.event.issue.number || github.event.pull_request.number || inputs.dispatch-number || github.run_id }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  gate:
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      refusal: ${{ steps.gate.outputs.refusal || steps.models.outputs.refusal }}
+      task: ${{ steps.gate.outputs.task }}
+      role: ${{ steps.gate.outputs.role }}
+      number: ${{ steps.gate.outputs.number }}
+      branch: ${{ steps.gate.outputs.branch }}
+      base_ref: ${{ steps.gate.outputs.base_ref }}
+      base_sha: ${{ steps.gate.outputs.base_sha }}
+      plan_path: ${{ steps.gate.outputs.plan_path }}
+      plans_pattern: ${{ steps.gate.outputs.plans_pattern }}
+      model: ${{ steps.models.outputs.model }}
+      review_model: ${{ steps.models.outputs.review_model }}
+      snapshot_at: ${{ steps.fetch.outputs.snapshot_at }}
+    steps:
+      - &checkout-hub
+        name: Check out agent-hub
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .agent-hub
+          persist-credentials: false
+      - &move-hub
+        name: Move agent-hub out of the workspace
+        run: mv .agent-hub "$RUNNER_TEMP/agent-hub"
+
+      - name: Fetch issue and pull request data
+        id: fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISPATCH_NUMBER: ${{ inputs.dispatch-number }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/data" "$RUNNER_TEMP/agent-input"
+          cd "$RUNNER_TEMP/data"
+          # Taken before the comments are read: a later comment belongs to the next run.
+          echo "snapshot_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+          api() {
+            local path="$1"
+            shift
+            gh api "repos/${GITHUB_REPOSITORY}/${path}" "$@"
+          }
+          # A missing object is fine; any other error must not look like a missing object.
+          optional() {
+            local file="$1"
+            shift
+            if ! api "$@" > "$file" 2> error.txt; then
+              rm -f "$file"
+              if ! grep -Eq 'HTTP (404|410)' error.txt; then
+                cat error.txt >&2
+                return 1
+              fi
+            fi
+          }
+
+          sender="$(jq -r .sender.login "$GITHUB_EVENT_PATH")"
+          default="$(jq -r .repository.default_branch "$GITHUB_EVENT_PATH")"
+          optional permission.json "collaborators/${sender}/permission"
+          if [ -f permission.json ]; then
+            jq -r '.permission // ""' permission.json > permission.txt
+          fi
+          api "git/ref/heads/${default}" --jq .object.sha > default-sha.txt
+          raw='Accept: application/vnd.github.raw+json'
+          # Without `ref` the API reads the default branch.
+          optional AGENTS.md contents/AGENTS.md -H "$raw"
+          optional agent-hub.json contents/.agents/agent-hub.json -H "$raw"
+          api 'pulls?state=open&per_page=100' --paginate --slurp > open-pulls.json
+
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            number="${DISPATCH_NUMBER//[# ]/}"
+          else
+            number="$(jq -r '(.issue // .pull_request).number' "$GITHUB_EVENT_PATH")"
+          fi
+          if [[ ! "$number" =~ ^[1-9][0-9]{0,9}$ ]]; then
+            exit 0
+          fi
+          optional issue.json "issues/${number}"
+          if [ ! -f issue.json ]; then
+            exit 0
+          fi
+          api "issues/${number}/comments?per_page=100" --paginate --slurp > comments.json
+          if jq -e .pull_request issue.json > /dev/null; then
+            api "pulls/${number}" > pull.json
+            api "pulls/${number}/comments?per_page=100" --paginate --slurp > review-comments.json
+            api "pulls/${number}/reviews?per_page=100" --paginate --slurp > reviews.json
+            branch="$(jq -r .head.ref pull.json)"
+            if [[ "$branch" =~ ^ai/([1-9][0-9]{0,9})- ]]; then
+              optional source-issue.json "issues/${BASH_REMATCH[1]}"
+            fi
+          fi
+
+      - name: Decide
+        id: gate
+        env:
+          ALLOWED_USERS: ${{ inputs.allowed-users }}
+          DISPATCH_TASK: ${{ inputs.dispatch-task }}
+          DISPATCH_NUMBER: ${{ inputs.dispatch-number }}
+        run: |
+          cd "$RUNNER_TEMP/agent-hub"
+          python3 -m pipeline gate --data "$RUNNER_TEMP/data" --out "$RUNNER_TEMP/agent-input/meta.json" || [ $? -eq 2 ]
+
+      - name: Resolve models
+        id: models
+        if: steps.gate.outputs.refusal == '' && steps.gate.outputs.task != 'setup-labels'
+        env:
+          MODELS: ${{ inputs.models }}
+          DISPATCH_MODEL: ${{ inputs.dispatch-model }}
+          ALLOW_WEB: ${{ inputs.allow-web }}
+        run: |
+          cd "$RUNNER_TEMP/agent-hub"
+          python3 -m pipeline models --data "$RUNNER_TEMP/data" --meta "$RUNNER_TEMP/agent-input/meta.json" \
+            --out "$RUNNER_TEMP/agent-input/opencode-config.json" || [ $? -eq 2 ]
+
+      - name: Build the prompts
+        id: prompts
+        if: steps.models.outcome == 'success' && steps.models.outputs.refusal == ''
+        env:
+          TASK: ${{ steps.gate.outputs.task }}
+          APP_CLIENT_ID: ${{ inputs.app-client-id }}
+          PROTECTED_PATHS: ${{ inputs.protected-paths }}
+        run: |
+          cd "$RUNNER_TEMP/agent-hub"
+          input="$RUNNER_TEMP/agent-input"
+          python3 -m pipeline context --data "$RUNNER_TEMP/data" --meta "$input/meta.json" --out "$input/prompt.md"
+          if [ "$TASK" = implement ]; then
+            python3 -m pipeline context --task review --data "$RUNNER_TEMP/data" --meta "$input/meta.json" \
+              --out "$input/review-prompt.md"
+          fi
+
+      - name: Upload the agent input
+        if: steps.prompts.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-input
+          path: ${{ runner.temp }}/agent-input
+          retention-days: 14
+
+  start:
+    needs: gate
+    if: needs.gate.outputs.refusal == '' && needs.gate.outputs.number != ''
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Mint an app token
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
+          permission-issues: write
+          permission-pull-requests: write
+      - name: Add the running label
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NUMBER: ${{ needs.gate.outputs.number }}
+        run: gh api --silent "repos/${GITHUB_REPOSITORY}/issues/${NUMBER}/labels" -f 'labels[]=ai:running'
+
+  agent:
+    needs: gate
+    if: needs.gate.outputs.refusal == '' && needs.gate.outputs.number != ''
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    outputs:
+      blocked: ${{ steps.plan.outputs.blocked }}
+    env:
+      TASK: ${{ needs.gate.outputs.task }}
+      NUMBER: ${{ needs.gate.outputs.number }}
+      BRANCH: ${{ needs.gate.outputs.branch }}
+      BASE_SHA: ${{ needs.gate.outputs.base_sha }}
+      PLAN_PATH: ${{ needs.gate.outputs.plan_path }}
+      PLANS_PATTERN: ${{ needs.gate.outputs.plans_pattern }}
+    steps:
+      - &start-clock
+        name: Start the clock
+        id: clock
+        run: echo "start=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - *checkout-hub
+      - *move-hub
+      - name: Check out the target
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.gate.outputs.base_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - &download-input
+        name: Download the agent input
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-input
+          path: ${{ runner.temp }}/agent-input
+
+      - name: Prepare branch and plan
+        id: plan
+        run: |
+          # The .invalid domain cannot be claimed by a GitHub account.
+          git config user.name agent-hub
+          git config user.email agent-hub@noreply.invalid
+          git switch -q -c "${BRANCH:-ai/${NUMBER}-plan}"
+          if [ "$TASK" != replan ] && [ "$TASK" != implement ]; then
+            exit 0
+          fi
+          if [ ! -f "$PLAN_PATH" ]; then
+            removed="$(git log --diff-filter=D -1 --format=%H -- "$PLAN_PATH")"
+            if [ -n "$removed" ]; then
+              git checkout -q "${removed}^" -- "$PLAN_PATH"
+            fi
+          fi
+          if [ ! -f "$PLAN_PATH" ]; then
+            echo "blocked=The branch has no plan file and its history does not contain one." >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cd "$RUNNER_TEMP/agent-hub"
+          status="$(GITHUB_OUTPUT='' python3 -m pipeline plan-info --file "${GITHUB_WORKSPACE}/${PLAN_PATH}" | sed -n 's/^plan_status=//p')"
+          if [ "$TASK" = implement ] && [ "$status" != ready ]; then
+            echo "blocked=The plan is not ready (Status: ${status:-missing}). Answer its open points and use ai:replan." >> "$GITHUB_OUTPUT"
+          fi
+
+      - &setup-uv
+        name: Set up uv
+        if: steps.plan.outputs.blocked == ''
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # A cache written here would be restored by other workflows, including releases.
+          enable-cache: false
+      - &install-tools
+        name: Install agent-hub and OpenCode
+        if: steps.plan.outputs.blocked == ''
+        run: |
+          cd "$RUNNER_TEMP/agent-hub"
+          bash scripts/install.sh --targets agents,opencode
+          npm install --global --no-fund --no-audit "@opencode/cli@$(jq -er .opencode.version tools.json)"
+          opencode --version
+      - &setup-repo
+        name: Set up the repo
+        id: setup
+        if: steps.plan.outputs.blocked == ''
+        env:
+          SETUP: ${{ inputs.setup }}
+          SETUP_TOKEN: ${{ secrets.SETUP_TOKEN }}
+        run: |
+          if [ -n "$SETUP" ]; then
+            printf '%s\n' "$SETUP" > "$RUNNER_TEMP/setup.sh"
+            bash -eo pipefail "$RUNNER_TEMP/setup.sh"
+          elif [ -f uv.lock ]; then
+            uv sync --locked
+          fi
+      - &drop-root
+        # With root, the agent could read the setup token from the memory of the runner process.
+        name: Drop root
+        if: steps.plan.outputs.blocked == '' && runner.environment == 'github-hosted'
+        run: |
+          sudo sh -c 'chmod 600 /var/run/docker.sock 2>/dev/null; rm -f /etc/sudoers.d/runner'
+          if sudo -n true 2>/dev/null; then
+            echo "::warning::The agent can still use sudo."
+          fi
+
+      - name: Run the agent
+        id: run
+        if: steps.plan.outputs.blocked == ''
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          ROLE: ${{ needs.gate.outputs.role }}
+          MODEL: ${{ needs.gate.outputs.model }}
+          PROMPT: prompt.md
+          TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+          CLOCK_START: ${{ steps.clock.outputs.start }}
+        run: &run-agent |
+          export AGENT_HUB_HEADLESS=1 OPENCODE_DISABLE_AUTOUPDATE=1
+          OPENCODE_CONFIG_CONTENT="$(cat "$RUNNER_TEMP/agent-input/opencode-config.json")"
+          export OPENCODE_CONFIG_CONTENT
+          mkdir -p "$RUNNER_TEMP/agent-output"
+          git status --porcelain > "$RUNNER_TEMP/status-before.txt"
+          # Two minutes stay for the report and the upload.
+          budget=$((CLOCK_START + TIMEOUT_MINUTES * 60 - 120 - $(date +%s)))
+          if [ "$budget" -lt 60 ]; then
+            budget=60
+          fi
+          status=0
+          timeout --kill-after=30s "${budget}s" \
+            opencode run --standalone --format json --title "agent-hub ${TASK} #${NUMBER}" \
+            --agent "$ROLE" --model "$MODEL" \
+            < "$RUNNER_TEMP/agent-input/$PROMPT" > "$RUNNER_TEMP/agent-output/run.jsonl" || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+      - name: Collect the changes
+        if: steps.run.outcome == 'success'
+        run: |
+          output="$RUNNER_TEMP/agent-output"
+          case "$TASK" in
+            plan | replan)
+              # Files the planner touched besides the plan are not published.
+              git add -- ":(glob)${PLANS_PATTERN/<slug>/*}" || true
+              ;;
+            implement)
+              git add -A
+              ;;
+            *)
+              git status --porcelain > "$RUNNER_TEMP/status-after.txt"
+              if [ "$(git rev-parse HEAD)" != "$BASE_SHA" ] ||
+                ! cmp -s "$RUNNER_TEMP/status-before.txt" "$RUNNER_TEMP/status-after.txt"; then
+                echo "The agent changed files although the task is read-only; the changes were discarded." > "$output/notes.md"
+              fi
+              exit 0
+              ;;
+          esac
+          if ! git diff --cached --quiet; then
+            git commit -q --no-verify -m "chore(ai): ${TASK} #${NUMBER}"
+          fi
+          if [ "$(git rev-parse HEAD)" != "$BASE_SHA" ]; then
+            git update-ref refs/agent/result HEAD
+            git bundle create "$output/agent.bundle" "${BASE_SHA}..refs/agent/result"
+          fi
+
+      - name: Write the report
+        if: ${{ !cancelled() }}
+        env:
+          BLOCKED: ${{ steps.plan.outputs.blocked }}
+          SETUP_OUTCOME: ${{ steps.setup.outcome }}
+          STATUS: ${{ steps.run.outputs.status }}
+        run: &write-report |
+          mkdir -p "$RUNNER_TEMP/agent-output"
+          reason="$BLOCKED"
+          if [ -z "$reason" ] && [ "$SETUP_OUTCOME" = failure ]; then
+            reason="The setup script failed; see the run log."
+          elif [ -z "$reason" ] && [ -z "$STATUS" ]; then
+            reason="The agent did not start; see the run log."
+          fi
+          cd "$RUNNER_TEMP/agent-hub"
+          python3 -m pipeline report --run "$RUNNER_TEMP/agent-output/run.jsonl" --exit-code "${STATUS:-1}" \
+            --reason "$reason" --out "$RUNNER_TEMP/agent-output/report.json"
+      - name: Upload the agent output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-output
+          path: ${{ runner.temp }}/agent-output
+          retention-days: 14
+      - &fail-run
+        name: Fail if the agent failed
+        if: steps.run.outcome == 'success' && steps.run.outputs.status != '0'
+        run: exit 1
+
+  publish:
+    needs: [gate, agent]
+    if: ${{ !cancelled() && contains(fromJSON('["success", "failure"]'), needs.agent.result) }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    permissions: {}
+    outputs:
+      head_sha: ${{ steps.push.outputs.head_sha }}
+      branch: ${{ steps.push.outputs.branch }}
+      pr_number: ${{ steps.pr.outputs.number }}
+      draft: ${{ steps.pr.outputs.draft }}
+      result: ${{ steps.comment.outputs.result }}
+      proceed: ${{ steps.comment.outputs.proceed }}
+      commented: ${{ steps.comment.outputs.commented }}
+    env:
+      TASK: ${{ needs.gate.outputs.task }}
+      NUMBER: ${{ needs.gate.outputs.number }}
+      BASE_SHA: ${{ needs.gate.outputs.base_sha }}
+      PLANS_PATTERN: ${{ needs.gate.outputs.plans_pattern }}
+    steps:
+      - *checkout-hub
+      - *move-hub
+      - name: Download the agent output
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-output
+          path: ${{ runner.temp }}/agent-output
+      - &mint-token
+        name: Mint an app token
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+      - name: Check out the target
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.gate.outputs.base_sha }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+
+      - name: Verify the bundle
+        id: verify
+        env:
+          BRANCH: ${{ needs.gate.outputs.branch }}
+          PLAN_PATH: ${{ needs.gate.outputs.plan_path }}
+          PROTECTED_PATHS: ${{ inputs.protected-paths }}
+        run: |
+          bundle="$RUNNER_TEMP/agent-output/agent.bundle"
+          case "$TASK" in
+            plan) only_plan="$PLANS_PATTERN" ;;
+            replan) only_plan="$PLAN_PATH" ;;
+            implement) only_plan="" ;;
+            *) exit 0 ;;
+          esac
+          if [ ! -f "$bundle" ]; then
+            exit 0
+          fi
+          expected="$BASE_SHA"
+          if [ "$TASK" != plan ]; then
+            expected="$(git ls-remote origin "refs/heads/${BRANCH}" | cut -f1)"
+          fi
+          cd "$RUNNER_TEMP/agent-hub"
+          status=0
+          python3 -m pipeline verify-bundle --repo "$GITHUB_WORKSPACE" --bundle "$bundle" --base "$BASE_SHA" \
+            --expected-head "$expected" --only-plan "$only_plan" --pattern "$PLANS_PATTERN" \
+            --notes "$RUNNER_TEMP/refusal.md" || status=$?
+          if [ "$status" -eq 2 ]; then
+            echo "refused=true" >> "$GITHUB_OUTPUT"
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+
+      - name: Push
+        id: push
+        env:
+          BRANCH: ${{ needs.gate.outputs.branch }}
+          PLAN_PATH: ${{ needs.gate.outputs.plan_path }}
+          TIP: ${{ steps.verify.outputs.tip }}
+          NEW_PLAN: ${{ steps.verify.outputs.plan_path }}
+          SLUG: ${{ steps.verify.outputs.slug }}
+        run: |
+          refuse() {
+            printf 'Nothing was published:\n\n- %s\n' "$1" > "$RUNNER_TEMP/refusal.md"
+            echo "refused=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          if [ "$TASK" = plan ] && [ -n "$TIP" ]; then
+            PLAN_PATH="$NEW_PLAN"
+            BRANCH="ai/${NUMBER}-${SLUG}"
+            if [ -z "$SLUG" ]; then
+              refuse "the plan file name is not a short kebab-case slug"
+            fi
+            if [ -n "$(git ls-remote origin "refs/heads/${BRANCH}")" ]; then
+              refuse "the branch \`${BRANCH}\` already exists; delete it and plan again"
+            fi
+          fi
+          if [ -n "$TIP" ]; then
+            git push origin "${TIP}:refs/heads/${BRANCH}"
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "head_sha=${TIP:-$BASE_SHA}"
+            echo "branch=${BRANCH}"
+            echo "plan_path=${PLAN_PATH}"
+          } >> "$GITHUB_OUTPUT"
+          if [ -n "$PLAN_PATH" ] && git show "${TIP:-$BASE_SHA}:${PLAN_PATH}" > "$RUNNER_TEMP/plan.md" 2>/dev/null; then
+            cd "$RUNNER_TEMP/agent-hub"
+            python3 -m pipeline plan-info --file "$RUNNER_TEMP/plan.md"
+          fi
+
+      - name: Create or update the pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BRANCH: ${{ steps.push.outputs.branch }}
+          PUSHED: ${{ steps.push.outputs.pushed }}
+          PLAN_PATH: ${{ steps.push.outputs.plan_path }}
+          TITLE: ${{ steps.push.outputs.title }}
+          BASE_REF: ${{ needs.gate.outputs.base_ref }}
+        run: |
+          number="$NUMBER"
+          if [ "$TASK" = plan ]; then
+            if [ "$PUSHED" != true ]; then
+              exit 0
+            fi
+            {
+              echo "Closes #${NUMBER}"
+              echo
+              echo "Plan: \`${PLAN_PATH}\` (removed before merge)."
+              echo
+              echo "- Comment on this pull request and add \`ai:replan\` to change the plan."
+              echo "- Add \`ai:implement\` once the plan has \`Status: ready\`."
+            } > "$RUNNER_TEMP/body.md"
+            create=(gh pr create --base "$BASE_REF" --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/body.md")
+            if ! url="$("${create[@]}" --draft 2> "$RUNNER_TEMP/error.txt")"; then
+              cat "$RUNNER_TEMP/error.txt" >&2
+              # GitHub Free has no draft pull requests in private repos.
+              grep -qi 'draft' "$RUNNER_TEMP/error.txt"
+              url="$("${create[@]}")"
+            fi
+            number="${url##*/}"
+          elif [ "$TASK" = replan ] && [ "$PUSHED" = true ]; then
+            if [ "$(gh pr view "$number" --json isDraft --jq .isDraft)" = false ]; then
+              gh pr ready "$number" --undo || echo "::warning::Could not convert the pull request to a draft."
+            fi
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "draft=$(gh pr view "$number" --json isDraft --jq .isDraft)" >> "$GITHUB_OUTPUT"
+
+      - name: Comment
+        id: comment
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          MODEL: ${{ needs.gate.outputs.model }}
+          SNAPSHOT_AT: ${{ needs.gate.outputs.snapshot_at }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BLOCKED: ${{ needs.agent.outputs.blocked }}
+          REFUSED: ${{ steps.verify.outputs.refused || steps.push.outputs.refused }}
+          PUSHED: ${{ steps.push.outputs.pushed }}
+          HEAD_SHA: ${{ steps.push.outputs.head_sha }}
+          PLAN_PATH: ${{ steps.push.outputs.plan_path }}
+          PLAN_STATUS: ${{ steps.push.outputs.plan_status }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          notes="$RUNNER_TEMP/notes.md"
+          : > "$notes"
+          if [ -f "$RUNNER_TEMP/agent-output/notes.md" ]; then
+            head -c 2000 "$RUNNER_TEMP/agent-output/notes.md" >> "$notes"
+          fi
+          RESULT=""
+          if [ "$REFUSED" = true ]; then
+            RESULT=refused
+            cat "$RUNNER_TEMP/refusal.md" >> "$notes"
+          elif [ -n "$BLOCKED" ]; then
+            RESULT=blocked
+          elif [ "$TASK" = replan ] && [ "$PUSHED" != true ]; then
+            echo "The plan did not change." >> "$notes"
+          fi
+          export RESULT
+          cd "$RUNNER_TEMP/agent-hub"
+          python3 -m pipeline comment --report "$RUNNER_TEMP/agent-output/report.json" --notes "$notes" \
+            --out "$RUNNER_TEMP/comment.md"
+          result="$(sed -n 's/^result=//p' "$GITHUB_OUTPUT" | tail -n 1)"
+          target="${PR_NUMBER:-$NUMBER}"
+          gh api --silent "repos/${GITHUB_REPOSITORY}/issues/${target}/comments" -F "body=@$RUNNER_TEMP/comment.md"
+          echo "commented=true" >> "$GITHUB_OUTPUT"
+          if [ "$TASK" = plan ] && [ -n "$PR_NUMBER" ]; then
+            gh api --silent "repos/${GITHUB_REPOSITORY}/issues/${NUMBER}/comments" \
+              -f "body=Plan: #${PR_NUMBER} (Status: ${PLAN_STATUS:-unknown})"
+          fi
+          # A complete run without new commits still needs its review.
+          if [ "$TASK" = implement ] && { [ "$PUSHED" = true ] || [ "$result" = complete ]; }; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  review:
+    needs: [gate, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.proceed == 'true' }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    env:
+      TASK: review
+      NUMBER: ${{ needs.gate.outputs.number }}
+      BRANCH: ${{ needs.gate.outputs.branch }}
+      BASE_SHA: ${{ needs.publish.outputs.head_sha }}
+    steps:
+      - *start-clock
+      - *checkout-hub
+      - *move-hub
+      - name: Check out the target
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.publish.outputs.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - *download-input
+      - name: Prepare the branch
+        id: plan
+        run: git switch -q -c "$BRANCH"
+      - *setup-uv
+      - *install-tools
+      - *setup-repo
+      - *drop-root
+      - name: Run the reviewer
+        id: run
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          ROLE: reviewer
+          MODEL: ${{ needs.gate.outputs.review_model }}
+          PROMPT: review-prompt.md
+          TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+          CLOCK_START: ${{ steps.clock.outputs.start }}
+        run: *run-agent
+      - name: Note changed files
+        if: steps.run.outcome == 'success'
+        run: |
+          git status --porcelain > "$RUNNER_TEMP/status-after.txt"
+          if [ "$(git rev-parse HEAD)" != "$BASE_SHA" ] ||
+            ! cmp -s "$RUNNER_TEMP/status-before.txt" "$RUNNER_TEMP/status-after.txt"; then
+            echo "The reviewer changed files; the changes were discarded." > "$RUNNER_TEMP/agent-output/notes.md"
+          fi
+      - name: Write the report
+        if: ${{ !cancelled() }}
+        env:
+          BLOCKED: ''
+          SETUP_OUTCOME: ${{ steps.setup.outcome }}
+          STATUS: ${{ steps.run.outputs.status }}
+        run: *write-report
+      - name: Upload the review output
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-output
+          path: ${{ runner.temp }}/agent-output
+          retention-days: 14
+      - *fail-run
+
+  finalize:
+    needs: [gate, publish, review]
+    if: ${{ !cancelled() && contains(fromJSON('["success", "failure"]'), needs.review.result) }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 120
+    permissions:
+      checks: read
+      statuses: read
+    outputs:
+      ready: ${{ steps.finish.outputs.ready }}
+    env:
+      NUMBER: ${{ needs.gate.outputs.number }}
+      HEAD_SHA: ${{ needs.publish.outputs.head_sha }}
+      PLAN_PATH: ${{ needs.gate.outputs.plan_path }}
+      RESULT_IMPLEMENT: ${{ needs.publish.outputs.result }}
+    steps:
+      - *checkout-hub
+      - *move-hub
+      - name: Download the review output
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review-output
+          path: ${{ runner.temp }}/review-output
+      - name: Mint a token for the comment
+        id: comment-app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+          permission-issues: write
+      - name: Comment the review
+        id: verdict
+        env:
+          GH_TOKEN: ${{ steps.comment-app.outputs.token }}
+          TASK: review
+          MODEL: ${{ needs.gate.outputs.review_model }}
+          SNAPSHOT_AT: ${{ needs.gate.outputs.snapshot_at }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          notes="$RUNNER_TEMP/notes.md"
+          : > "$notes"
+          if [ -f "$RUNNER_TEMP/review-output/notes.md" ]; then
+            head -c 2000 "$RUNNER_TEMP/review-output/notes.md" >> "$notes"
+          fi
+          cd "$RUNNER_TEMP/agent-hub"
+          python3 -m pipeline comment --report "$RUNNER_TEMP/review-output/report.json" --notes "$notes" \
+            --out "$RUNNER_TEMP/comment.md"
+          gh api --silent "repos/${GITHUB_REPOSITORY}/issues/${NUMBER}/comments" -F "body=@$RUNNER_TEMP/comment.md"
+
+      - name: Wait for the checks
+        id: checks
+        if: needs.publish.outputs.result == 'complete' && steps.verdict.outputs.result == 'pass'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TIMEOUT_MINUTES: ${{ inputs.checks-timeout-minutes }}
+        run: |
+          start="$(date +%s)"
+          deadline=$((start + TIMEOUT_MINUTES * 60))
+          commit="repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}"
+          cd "$RUNNER_TEMP/agent-hub"
+          while true; do
+            gh api "${commit}/check-runs?per_page=100" --paginate --slurp > "$RUNNER_TEMP/check-runs.json"
+            gh api "${commit}/status?per_page=100" --paginate --slurp > "$RUNNER_TEMP/statuses.json"
+            line="$(python3 -m pipeline checks --check-runs "$RUNNER_TEMP/check-runs.json" --statuses "$RUNNER_TEMP/statuses.json")"
+            state="${line%%$'\t'*}"
+            names="${line#*$'\t'}"
+            now="$(date +%s)"
+            echo "checks: ${state} ${names}"
+            # A repo without CI never reports a check; give slow registrations two minutes.
+            if [ "$state" = none ] && [ $((now - start)) -ge 120 ]; then
+              state=passed
+            fi
+            if [ "$state" = passed ] || [ "$state" = failed ]; then
+              break
+            fi
+            if [ "$now" -ge "$deadline" ]; then
+              state=timeout
+              break
+            fi
+            sleep 30
+          done
+          {
+            echo "state=$state"
+            echo "names=$names"
+          } >> "$GITHUB_OUTPUT"
+
+      # Minted after the wait: app tokens expire after one hour.
+      - *mint-token
+      - name: Check out the target
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.publish.outputs.head_sha }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+      - name: Finish or report what is missing
+        id: finish
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BRANCH: ${{ needs.gate.outputs.branch }}
+          VERDICT: ${{ steps.verdict.outputs.result }}
+          CHECKS: ${{ steps.checks.outputs.state }}
+          CHECK_NAMES: ${{ steps.checks.outputs.names }}
+        run: |
+          body="$RUNNER_TEMP/finish.md"
+          : > "$body"
+          if [ "$RESULT_IMPLEMENT" != complete ]; then
+            echo "- the implementation is not complete (\`${RESULT_IMPLEMENT:-unknown}\`)" >> "$body"
+          fi
+          if [ "$VERDICT" != pass ]; then
+            echo "- the review did not pass (\`${VERDICT:-unknown}\`)" >> "$body"
+          fi
+          case "$CHECKS" in
+            passed | '') ;;
+            failed) echo "- failed checks: ${CHECK_NAMES}" >> "$body" ;;
+            *) echo "- checks still pending after the time limit: ${CHECK_NAMES}" >> "$body" ;;
+          esac
+          if [ "$(git ls-remote origin "refs/heads/${BRANCH}" | cut -f1)" != "$HEAD_SHA" ]; then
+            echo "- the branch changed after the review" >> "$body"
+          fi
+          if [ -s "$body" ]; then
+            {
+              printf '### Not ready to merge\n\n'
+              cat "$body"
+              printf '\n%s\n' "Comment what to change and add \`ai:replan\`, or add \`ai:implement\` to continue."
+            } > "$RUNNER_TEMP/comment.md"
+            gh api --silent "repos/${GITHUB_REPOSITORY}/issues/${NUMBER}/comments" -F "body=@$RUNNER_TEMP/comment.md"
+            exit 0
+          fi
+          if git cat-file -e "HEAD:${PLAN_PATH}" 2>/dev/null; then
+            git config user.name agent-hub
+            git config user.email agent-hub@noreply.invalid
+            git rm -q -- "$PLAN_PATH"
+            issue="${BRANCH#ai/}"
+            git commit -q -m "chore(ai): remove plan for #${issue%%-*}"
+            git push origin "HEAD:refs/heads/${BRANCH}"
+          fi
+          gh pr ready "$NUMBER"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+  setup-labels:
+    needs: gate
+    if: needs.gate.outputs.refusal == '' && needs.gate.outputs.task == 'setup-labels'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - *checkout-hub
+      - *move-hub
+      - &mint-issue-token
+        name: Mint an app token
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
+          permission-issues: write
+          permission-pull-requests: write
+      - name: Create or update the labels
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          jq -r '.[] | [.name, .color, .description] | @tsv' "$RUNNER_TEMP/agent-hub/config/labels.json" |
+            while IFS=$'\t' read -r name color description; do
+              gh label create "$name" --repo "$GITHUB_REPOSITORY" --color "$color" --description "$description" --force
+            done
+
+  cleanup:
+    needs: [gate, start, agent, publish, review, finalize]
+    # A failed gate may leave the task empty; its trigger label must go as well.
+    if: >-
+      ${{ always() && needs.gate.outputs.task != 'setup-labels' &&
+      (needs.gate.result != 'success' || needs.gate.outputs.task != '') }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - *checkout-hub
+      - *move-hub
+      - *mint-issue-token
+      - name: Update labels and report failures
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NUMBER: ${{ needs.gate.outputs.number || github.event.issue.number || github.event.pull_request.number }}
+          TRIGGER: ${{ github.event.label.name }}
+          TASK: ${{ needs.gate.outputs.task }}
+          REFUSAL: ${{ needs.gate.outputs.refusal }}
+          PR_NUMBER: ${{ needs.publish.outputs.pr_number }}
+          RESULT: ${{ needs.publish.outputs.result }}
+          COMMENTED: ${{ needs.publish.outputs.commented }}
+          DRAFT: ${{ needs.publish.outputs.draft }}
+          READY: ${{ needs.finalize.outputs.ready }}
+          NEEDS: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ ! "$NUMBER" =~ ^[1-9][0-9]{0,9}$ ]]; then
+            echo "::notice::No issue or pull request to update. ${REFUSAL}"
+            exit 0
+          fi
+          issues="repos/${GITHUB_REPOSITORY}/issues"
+          remove() {
+            gh api --silent -X DELETE "${issues}/$1/labels/$2" 2> "$RUNNER_TEMP/error.txt" ||
+              grep -q 'HTTP 404' "$RUNNER_TEMP/error.txt" || cat "$RUNNER_TEMP/error.txt" >&2
+          }
+          for label in ai:plan ai:replan ai:implement ai:lessons; do
+            if [ "$TRIGGER" = "$label" ]; then
+              remove "$NUMBER" "$label"
+            fi
+          done
+          if [ -n "$REFUSAL" ]; then
+            printf '### AI %s: refused\n\n%s\n\n[run](%s)\n' "$TASK" "$REFUSAL" "$RUN_URL" > "$RUNNER_TEMP/comment.md"
+            gh api --silent "${issues}/${NUMBER}/comments" -F "body=@$RUNNER_TEMP/comment.md"
+            exit 0
+          fi
+          target="${PR_NUMBER:-$NUMBER}"
+          remove "$NUMBER" ai:running
+          for number in $(printf '%s\n' "$NUMBER" "$target" | sort -u); do
+            for label in ai:needs-input ai:blocked ai:failed; do
+              remove "$number" "$label"
+            done
+          done
+          if [ "$COMMENTED" != true ]; then
+            printf '### AI %s: failed\n\nThe run ended before it could report; see the [run log](%s).\n' \
+              "${TASK:-run}" "$RUN_URL" > "$RUNNER_TEMP/comment.md"
+            gh api --silent "${issues}/${NUMBER}/comments" -F "body=@$RUNNER_TEMP/comment.md"
+          fi
+          cd "$RUNNER_TEMP/agent-hub"
+          label="$(GITHUB_OUTPUT='' python3 -m pipeline status-label | sed -n 's/^label=//p')"
+          if [ -n "$label" ]; then
+            gh api --silent "${issues}/${target}/labels" -f "labels[]=${label}"
+          fi

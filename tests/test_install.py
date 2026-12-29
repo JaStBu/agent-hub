@@ -23,6 +23,7 @@ def hub(tmp_path):
         write(root / "skills" / name / "SKILL.md")
     write(root / "instructions" / "agent-hub.instructions.md")
     write(root / "agents" / "copilot" / "planner.agent.md")
+    write(root / "agents" / "opencode" / "planner.md")
     return root.resolve()
 
 
@@ -60,13 +61,14 @@ EXPECTED_LINKS = {
     ".copilot/instructions/agent-hub.instructions.md": "instructions/agent-hub.instructions.md",
     ".copilot/agents/planner.agent.md": "agents/copilot/planner.agent.md",
     ".config/opencode/AGENTS.md": "instructions/agent-hub.instructions.md",
+    ".config/opencode/agents/planner.md": "agents/opencode/planner.md",
 }
 
 
 def test_fresh_install(hub, home):
     result = run(hub, home)
     assert result.returncode == 0, result.stderr
-    assert counts(result) == {"ok": 0, "changed": 5, "removed": 0, "skipped": 0}
+    assert counts(result) == {"ok": 0, "changed": 6, "removed": 0, "skipped": 0}
     for link, source in EXPECTED_LINKS.items():
         path = home / link
         assert path.is_symlink()
@@ -78,7 +80,7 @@ def test_idempotent(hub, home):
     run(hub, home)
     before = snapshot(home)
     result = run(hub, home)
-    assert counts(result) == {"ok": 5, "changed": 0, "removed": 0, "skipped": 0}
+    assert counts(result) == {"ok": 6, "changed": 0, "removed": 0, "skipped": 0}
     assert snapshot(home) == before
 
 
@@ -116,7 +118,7 @@ def test_own_link_with_wrong_target_is_replaced(hub, home):
     (home / ".agents" / "skills").mkdir(parents=True)
     (home / ".agents" / "skills" / "alpha").symlink_to(hub / "skills" / "beta")
     result = run(hub, home)
-    assert counts(result)["changed"] == 5
+    assert counts(result)["changed"] == 6
     assert os.readlink(home / ".agents" / "skills" / "alpha") == str(hub / "skills" / "alpha")
 
 
@@ -124,16 +126,24 @@ def test_stale_own_link_is_pruned(hub, home):
     run(hub, home)
     shutil.rmtree(hub / "skills" / "beta")
     result = run(hub, home)
-    assert counts(result) == {"ok": 4, "changed": 0, "removed": 1, "skipped": 0}
+    assert counts(result) == {"ok": 5, "changed": 0, "removed": 1, "skipped": 0}
     assert not (home / ".agents" / "skills" / "beta").is_symlink()
     assert (home / ".agents" / "skills" / "alpha").is_symlink()
+
+
+def test_stale_opencode_agent_link_is_pruned(hub, home):
+    run(hub, home, "--targets", "opencode")
+    (hub / "agents" / "opencode" / "planner.md").unlink()
+    result = run(hub, home, "--targets", "opencode")
+    assert counts(result) == {"ok": 1, "changed": 0, "removed": 1, "skipped": 0}
+    assert not (home / ".config" / "opencode" / "agents" / "planner.md").is_symlink()
 
 
 def test_uninstall_removes_only_own_links(hub, home):
     write(home / ".agents" / "skills" / "other" / "SKILL.md")
     run(hub, home)
     result = run(hub, home, "--uninstall")
-    assert counts(result)["removed"] == 5
+    assert counts(result)["removed"] == 6
     remaining = [p for p in home.rglob("*") if p.is_symlink()]
     assert remaining == []
     assert (home / ".agents" / "skills" / "other" / "SKILL.md").exists()

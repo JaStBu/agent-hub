@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 from pathlib import Path
 
@@ -123,6 +124,58 @@ def test_instruction_and_agent_checks(hub):
     errors = messages(run_hub(hub))
     assert any("applyTo" in m for m in errors)
     assert any("non-empty lines" in m for m in errors)
+    assert any("description is missing" in m for m in errors)
+
+
+def write_json(path: Path, data) -> None:
+    write(path, data if isinstance(data, str) else json.dumps(data))
+
+
+MODELS = {
+    "roles": {role: {"model": "openrouter/a/b#high"} for role in ("planner", "implementer", "reviewer", "lessons")}
+}
+LABEL = {"name": "ai:plan", "color": "1d76db", "description": "Plan"}
+
+
+def test_valid_pipeline_config(hub):
+    write(hub / "agents" / "opencode" / "planner.md", "---\ndescription: d\nmode: primary\n---\nbody\n")
+    write_json(hub / "config" / "models.json", MODELS)
+    write_json(hub / "config" / "opencode.ci.json", {"share": "disabled"})
+    write_json(hub / "config" / "labels.json", [LABEL])
+    assert run_hub(hub).items == []
+
+
+def test_opencode_agent_frontmatter(hub):
+    write(hub / "agents" / "opencode" / "planner.md", "---\nname: planner\n---\nbody\n")
+    errors = messages(run_hub(hub))
+    assert "agents/opencode/planner.md: frontmatter: description is missing" in errors
+    assert "agents/opencode/planner.md: frontmatter: mode is missing" in errors
+
+
+@pytest.mark.parametrize(
+    ("roles", "expected"),
+    [
+        ({k: v for k, v in MODELS["roles"].items() if k != "lessons"}, "role 'lessons' is missing"),
+        (dict(MODELS["roles"], tester={"model": "openrouter/a/b"}), "unknown role 'tester'"),
+        (dict(MODELS["roles"], planner={"model": "anthropic/claude"}), "role 'planner': invalid model"),
+    ],
+)
+def test_models_config_errors(hub, roles, expected):
+    write_json(hub / "config" / "models.json", {"roles": roles})
+    errors = messages(run_hub(hub))
+    assert len(errors) == 1 and expected in errors[0]
+
+
+def test_invalid_ci_config_json(hub):
+    write_json(hub / "config" / "opencode.ci.json", "{// comment\n}")
+    assert any("config/opencode.ci.json: invalid JSON" in m for m in messages(run_hub(hub)))
+
+
+def test_label_config_errors(hub):
+    write_json(hub / "config" / "labels.json", [{"name": "plan", "color": "#fff"}])
+    errors = messages(run_hub(hub))
+    assert any("must start with 'ai:'" in m for m in errors)
+    assert any("6 hex digits" in m for m in errors)
     assert any("description is missing" in m for m in errors)
 
 

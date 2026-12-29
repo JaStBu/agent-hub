@@ -13,7 +13,7 @@ Generic agent skills, role agents and personal instructions, installed once into
 
 ## Agent profile
 
-- Checks: `uv run pytest`; `uvx --from git+https://github.com/JaStBu/sast-hub@v1 sast-hub run`; `python3 skills/docs-audit/scripts/check_agent_setup.py --hub .`; `uvx --from shellcheck-py shellcheck scripts/*.sh skills/*/scripts/*.sh`; `uvx --from actionlint-py actionlint`
+- Checks: `uv run pytest`; `uvx --from git+https://github.com/JaStBu/sast-hub@v1 sast-hub run`; `python3 skills/docs-audit/scripts/check_agent_setup.py --hub .`; `uvx --from shellcheck-py shellcheck scripts/*.sh skills/*/scripts/*.sh`; `uvx --from actionlint-py actionlint`; `uvx --from actionlint-py actionlint templates/workflows/*.yml`
 - Plans: `docs/plans/<slug>.md`
 - Architecture: `docs/concept.md`
 - ADRs: `docs/adr/` (template `docs/adr/template.md`)

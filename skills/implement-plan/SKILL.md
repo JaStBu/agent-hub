@@ -22,12 +22,18 @@ license: MIT
   - anything else: in interactive mode, ask whether to proceed; in headless mode, stop and report.
 - **Headless** (the request says `headless`/`non-interactive`, or `AGENT_HUB_HEADLESS=1` is set): never ask. At any blocking point, stop and report.
 
+## Resume
+
+- If commits naming plan phases already exist on the branch (`git log <default>..HEAD`), start at the first phase without one.
+- If the plan changed after those commits (replan), compare the plan with the code and adapt; a deviation from the old plan is not a deviation.
+
 ## Rules
 
 - **The plan is binding.** Deviate only if a step is technically infeasible, and justify every deviation in the final report.
 - Change only the files the plan lists. Install no dependencies the plan does not list.
 - No git writes beyond the commits below (no branch changes, no push) unless the plan or the user says so.
 - Never commit on the default branch: if it is checked out, switch to the branch the plan names, else ask (headless: stop and report).
+- Headless: the pipeline has already checked out the target branch, so committing on it is allowed.
 - Leave no temporary files behind.
 - Never weaken, skip or delete tests to make them pass.
 - If the code contradicts the plan or the docs, follow the code, say so, and note it in the report.
@@ -52,3 +58,5 @@ Reply with these sections:
 5. **Deviations**: each with justification, or "no deviations".
 6. **Open issues**: anything unresolved or blocking.
 7. **Self-improve**: if the user corrected you during the session, offer the `self-improve` skill once and list the lessons.
+
+End the report with the last line `Result: complete` (all phases done and checks green) or `Result: blocked` (reason under *Open issues*).

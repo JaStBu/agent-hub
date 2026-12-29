@@ -12,6 +12,7 @@ Exit code 1 if there is any ERROR. Standard library only; Python 3.9+.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -34,6 +35,10 @@ REPO_SKILL_DIRS = (
 FORBIDDEN_PATHS = ("/" + "Users/", "/" + "home/")
 LINK_RE = re.compile(r"\[[^\]]*\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+\"[^\"]*\")?\s*\)")
 BLOCK_SCALARS = (">", "|", ">-", "|-", ">+", "|+")
+PIPELINE_ROLES = {"planner", "implementer", "reviewer", "lessons"}
+# Keep in sync with pipeline/models.py.
+MODEL_RE = re.compile(r"openrouter/[a-z0-9._-]+/[a-z0-9._:-]+(#[a-z0-9_-]+)?")
+LABEL_COLOR_RE = re.compile(r"[0-9a-fA-F]{6}")
 
 
 class Findings:
@@ -295,6 +300,7 @@ def check_hub(root: str, findings: Findings) -> None:
     scan_forbidden_paths(root, findings)
     check_instructions(root, findings)
     check_agents(root, findings)
+    check_pipeline_config(root, findings)
 
 
 def check_instructions(root: str, findings: Findings) -> None:
@@ -320,20 +326,81 @@ def check_instructions(root: str, findings: Findings) -> None:
 
 
 def check_agents(root: str, findings: Findings) -> None:
-    folder = os.path.join(root, "agents", "copilot")
-    if not os.path.isdir(folder):
+    for harness, suffix, keys in (
+        ("copilot", ".agent.md", ("name", "description")),
+        ("opencode", ".md", ("description", "mode")),
+    ):
+        folder = os.path.join(root, "agents", harness)
+        if not os.path.isdir(folder):
+            continue
+        for filename in sorted(os.listdir(folder)):
+            if not filename.endswith(suffix):
+                continue
+            rel = f"agents/{harness}/{filename}"
+            front, _ = parse_frontmatter(read_text(os.path.join(folder, filename)))
+            if front is None:
+                findings.error(rel, "missing YAML frontmatter")
+                continue
+            for key in keys:
+                if not front.get(key):
+                    findings.error(rel, f"frontmatter: {key} is missing")
+
+
+def load_json(root: str, rel: str, findings: Findings) -> object:
+    """Return the parsed file, or None if it is absent or invalid."""
+    path = os.path.join(root, rel)
+    if not os.path.isfile(path):
+        return None
+    try:
+        return json.loads(read_text(path))
+    except ValueError as error:
+        findings.error(rel, f"invalid JSON: {error}")
+        return None
+
+
+def check_pipeline_config(root: str, findings: Findings) -> None:
+    models = load_json(root, "config/models.json", findings)
+    if models is not None:
+        check_models(models, "config/models.json", findings)
+    load_json(root, "config/opencode.ci.json", findings)
+    labels = load_json(root, "config/labels.json", findings)
+    if labels is not None:
+        check_labels(labels, "config/labels.json", findings)
+
+
+def check_models(data: object, rel: str, findings: Findings) -> None:
+    roles = data.get("roles") if isinstance(data, dict) else None
+    if not isinstance(roles, dict):
+        findings.error(rel, "missing 'roles' object")
         return
-    for filename in sorted(os.listdir(folder)):
-        if not filename.endswith(".agent.md"):
+    for role in sorted(PIPELINE_ROLES - set(roles)):
+        findings.error(rel, f"role '{role}' is missing")
+    for role, entry in sorted(roles.items()):
+        if role not in PIPELINE_ROLES:
+            findings.error(rel, f"unknown role '{role}'")
             continue
-        rel = "agents/copilot/" + filename
-        front, _ = parse_frontmatter(read_text(os.path.join(folder, filename)))
-        if front is None:
-            findings.error(rel, "missing YAML frontmatter")
+        model = entry.get("model") if isinstance(entry, dict) else None
+        if not isinstance(model, str) or not MODEL_RE.fullmatch(model):
+            findings.error(rel, f"role '{role}': invalid model {model!r}")
+
+
+def check_labels(data: object, rel: str, findings: Findings) -> None:
+    if not isinstance(data, list):
+        findings.error(rel, "must be a list of labels")
+        return
+    for index, label in enumerate(data):
+        if not isinstance(label, dict):
+            findings.error(rel, f"entry {index} is not an object")
             continue
-        for key in ("name", "description"):
-            if not front.get(key):
-                findings.error(rel, f"frontmatter: {key} is missing")
+        name = label.get("name")
+        where = name if isinstance(name, str) else f"entry {index}"
+        if not isinstance(name, str) or not name.startswith("ai:"):
+            findings.error(rel, f"{where}: name must start with 'ai:'")
+        color = label.get("color")
+        if not isinstance(color, str) or not LABEL_COLOR_RE.fullmatch(color):
+            findings.error(rel, f"{where}: color must be 6 hex digits")
+        if not label.get("description"):
+            findings.error(rel, f"{where}: description is missing")
 
 
 def default_hub_skills() -> str:

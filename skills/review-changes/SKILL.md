@@ -4,7 +4,7 @@ description: 'Fresh-eyes review of a changeset (branch, commits or working tree)
 argument-hint: 'Optional: base ref or range, plan file path'
 license: MIT
 metadata:
-  version: "1.5-hub.1"
+  version: "1.5-hub.2"
   upstream: "eai-org/agent-toolkit@87d5834 skills/fresh-eyes-review v1.5"
 ---
 
@@ -20,6 +20,14 @@ A context that produced a change reads its intent, not its text, so same-context
 a fresh reader would catch. The fix is procedural: a reviewer whose context holds only the
 artifacts. **Read-only:** never edit project files. For the most independent review, use the
 `reviewer` agent, configured with a different model family than the implementer.
+
+## Headless
+
+When the request says `headless`/`non-interactive`, or `AGENT_HUB_HEADLESS=1` is set:
+
+- Review directly in this session: no confirmation, no subagent; the session is fresh, so no same-context flag.
+- Review against the plan path and base given in the prompt, with the mandate of step 3.
+- The last line is `Verdict: pass` (no **blocker**) or `Verdict: blockers`.
 
 ## Workflow
 

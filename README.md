@@ -2,7 +2,7 @@
 
 Generic agent skills, role agents and personal rules, installed once into the home directory and reused in every repo. Repos add only repo-local knowledge. Works with VS Code + GitHub Copilot Chat (Copilot harness) and OpenCode. MIT licensed.
 
-Design and contracts: [docs/concept.md](docs/concept.md). Daily workflow: [docs/workflow.md](docs/workflow.md). Decisions: [docs/adr/](docs/adr/).
+Design and contracts: [docs/concept.md](docs/concept.md). Issue and PR pipeline: [docs/pipeline.md](docs/pipeline.md). Daily workflow: [docs/workflow.md](docs/workflow.md). Decisions: [docs/adr/](docs/adr/).
 
 ## Layer model
 
@@ -10,7 +10,7 @@ Design and contracts: [docs/concept.md](docs/concept.md). Daily workflow: [docs/
 |---|---|---|
 | L0 Personal rules | `instructions/` | precedence, code beats docs, git safety, language, self-improve trigger |
 | L1 Generic skills | `skills/` | plan, implement, review, research, ADR, docs, self-improve |
-| L1a Role agents | `agents/copilot/` | `planner`, `implementer`, `reviewer` |
+| L1a Role agents | `agents/copilot/`, `agents/opencode/` | `planner`, `implementer`, `reviewer`; `lessons` (OpenCode only) |
 | L2 Repo index | repo `AGENTS.md` | purpose, hard rules, `## Agent profile`, docs index |
 | L3–L5 | repo `docs/`, `.agents/docs/skills/`, `.agents/skills/` | repo docs, skill extensions, repo-only skills |
 
@@ -23,10 +23,17 @@ agent-hub/scripts/install.sh                         # create the links
 ```
 
 - Only symlinks are created; foreign files and links pointing elsewhere are skipped, never overwritten. A second run reports `changed=0`.
-- Targets (`--targets`, default `agents,copilot,opencode`): `agents` → `~/.agents/skills/<name>`; `copilot` → `~/.copilot/instructions/` and `~/.copilot/agents/`; `opencode` → `~/.config/opencode/AGENTS.md`; `copilot-skills` (opt-in) → `~/.copilot/skills/<name>`.
+- Targets (`--targets`, default `agents,copilot,opencode`): `agents` → `~/.agents/skills/<name>`; `copilot` → `~/.copilot/instructions/` and `~/.copilot/agents/`; `opencode` → `~/.config/opencode/AGENTS.md` and `~/.config/opencode/agents/`; `copilot-skills` (opt-in) → `~/.copilot/skills/<name>`.
 - Update with `git pull`. Remove with `scripts/install.sh --uninstall`, which deletes only links into this hub.
 - Reload VS Code afterwards and start a new chat.
 - **Verified (2026-12-22, VS Code Copilot agent mode):** with the default targets each skill is listed exactly once, in `~/Code` repos and in a folder outside them. The L0 instructions apply and the three agents are selectable. `copilot-skills` is therefore not needed. OpenCode was not tested.
+
+## Pipeline
+
+A reusable workflow runs the same skills on issues and pull requests: add `ai:plan` to an issue, discuss the plan in the draft PR, then add `ai:implement`. A second model reviews; you merge.
+
+- Caller: copy [templates/workflows/agent.yml](templates/workflows/agent.yml); it uses `agent.yml@v1`.
+- Setup (GitHub App, secrets), labels, costs and troubleshooting: [docs/pipeline.md](docs/pipeline.md).
 
 ## Using the hub in a repo
 
@@ -52,7 +59,7 @@ agent-hub/scripts/install.sh                         # create the links
 ## Checks
 
 ```sh
-python3 skills/docs-audit/scripts/check_agent_setup.py --hub .          # hub: budgets, names, links, notices
+python3 skills/docs-audit/scripts/check_agent_setup.py --hub .          # hub: budgets, names, links, notices, pipeline config
 python3 skills/docs-audit/scripts/check_agent_setup.py --repo <path>    # a repo: AGENTS.md, profile, repo skills
 uv run pytest && uvx --from git+https://github.com/JaStBu/sast-hub@v1 sast-hub run
 ```
