@@ -1,0 +1,76 @@
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version component to bump
+        type: choice
+        options:
+          - major
+          - minor
+          - patch
+        default: patch
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the default branch
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Releases must be run from the main branch."
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Bump version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          uv version --bump "$BUMP"
+          version="$(uv version --short)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a stable MAJOR.MINOR.PATCH version, got '$version'."
+            exit 1
+          fi
+          echo "version_tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "major_tag=v${version%%.*}" >> "$GITHUB_OUTPUT"
+
+      - name: Check version tag
+        env:
+          VERSION_TAG: ${{ steps.version.outputs.version_tag }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$VERSION_TAG" >/dev/null; then
+            echo "::error::Tag $VERSION_TAG already exists."
+            exit 1
+          fi
+
+      - name: Commit and tag release
+        env:
+          VERSION_TAG: ${{ steps.version.outputs.version_tag }}
+          MAJOR_TAG: ${{ steps.version.outputs.major_tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pyproject.toml uv.lock
+          git commit -m "chore: release $VERSION_TAG"
+          git tag "$VERSION_TAG"
+          git tag --force "$MAJOR_TAG" "$VERSION_TAG"
+          git push --atomic origin \
+            HEAD:refs/heads/main \
+            "refs/tags/$VERSION_TAG:refs/tags/$VERSION_TAG" \
+            "+refs/tags/$MAJOR_TAG:refs/tags/$MAJOR_TAG"
