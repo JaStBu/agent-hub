@@ -41,7 +41,7 @@ jobs:
         env:
           BUMP: ${{ inputs.bump }}
         run: |
-          uv version --bump "$BUMP"
+          uv version --no-sync --bump "$BUMP"
           version="$(uv version --short)"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Expected a stable MAJOR.MINOR.PATCH version, got '$version'."
@@ -54,7 +54,7 @@ jobs:
         env:
           VERSION_TAG: ${{ steps.version.outputs.version_tag }}
         run: |
-          if git ls-remote --exit-code --tags origin "refs/tags/$VERSION_TAG" >/dev/null; then
+          if git show-ref --verify --quiet "refs/tags/$VERSION_TAG"; then
             echo "::error::Tag $VERSION_TAG already exists."
             exit 1
           fi
