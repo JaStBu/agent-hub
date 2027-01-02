@@ -35,6 +35,17 @@ A reusable workflow runs the same skills on issues and pull requests: add `ai:pl
 - Caller: copy [templates/workflows/agent.yml](templates/workflows/agent.yml); it uses `agent.yml@v1`.
 - Setup (GitHub App, secrets), labels, costs and troubleshooting: [docs/pipeline.md](docs/pipeline.md).
 
+## Releases
+
+Run **Actions → release → Run workflow** on `main` and choose the bump (`major`, `minor`, default `patch`). Only the repository owner can release. The run commits `chore: release vX.Y.Z`, creates the tag `vX.Y.Z` and moves `vX` in one atomic push. Access model: [ADR-0007](docs/adr/0007-release-access-control.md).
+
+One-time setup (repository owner, web UI):
+
+1. Create a GitHub App (e.g. `agent-hub-release`): webhook off; repository permission **Contents: read and write** only; install it on `agent-hub` only. Do not reuse the pipeline app, which would let pipeline jobs bypass the rules on `main`.
+2. Create the environment `release`: deployment branches **Selected** → `main`; no required reviewers; variable `RELEASE_APP_CLIENT_ID`; secret `RELEASE_APP_PRIVATE_KEY` (the whole `.pem` file; delete the file afterwards).
+3. Split the branch ruleset. First create a new ruleset on the default branch with the pull request and required status check rules (same settings as now); bypass list: the release app (**Always**) plus the current bypass entries of `default_branch`. Then remove these two rules from `default_branch`, which keeps the deletion and non-fast-forward rules and must not list the app.
+4. Create a tag ruleset on `v*`: restrict creations, updates and deletions; bypass list: the release app and **Repository admin**.
+
 ## Using the hub in a repo
 
 - **Index:** copy [templates/AGENTS.md](templates/AGENTS.md) and fill in the `## Agent profile`: `Checks`, `Plans`, optional `Architecture`, `ADRs`, `Content language`.
