@@ -3,7 +3,7 @@ name: self-improve
 description: 'Turn a user correction into a durable lesson in the right layer (personal rule, hub skill, repo AGENTS.md, repo doc, skill extension, repo skill), applied only after confirmation. Use when the user rejects, reverts or overrides an approach that guidance should cover, or for "remember this", "self-improve", "merk dir das", "Lektion festhalten".'
 license: MIT
 metadata:
-  version: "1.21-hub.2"
+  version: "1.21-hub.3"
   upstream: "eai-org/agent-toolkit@87d5834 skills/self-improve v1.21"
 ---
 
@@ -71,7 +71,7 @@ Place each lesson in the **narrowest correct layer**:
 |---|---|---|
 | a personal preference that holds in every repo | L0 | the hub's `instructions/agent-hub.instructions.md` (max 25 body lines) |
 | a generic process, valid in any repo | L1 | the hub's `skills/<skill>/SKILL.md` |
-| a role agent's behaviour | L1a | the hub's `agents/copilot/<role>.agent.md` |
+| a role agent's behaviour | L1a | the hub's `agents/copilot/<role>.agent.md` and `agents/opencode/<role>.md` |
 | a hard repo rule or command every session needs | L2 | repo `AGENTS.md` (rules or `## Agent profile`; max 60 lines) |
 | repo architecture, pitfalls, conventions | L3 | repo `docs/**` or `.agents/docs/**`, indexed in `AGENTS.md` with a "read when …" hook |
 | how one hub skill behaves in this repo | L4 | `.agents/docs/skills/<skill>.md` |
