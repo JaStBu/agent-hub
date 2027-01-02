@@ -22,10 +22,10 @@ Defaults:
 
 | Role | Model |
 |---|---|
-| planner | `openrouter/anthropic/claude-opus-5.5` |
+| planner | `openrouter/anthropic/claude-opus-5.6` |
 | implementer | `openrouter/deepseek/deepseek-v4.1-flash-1214` |
 | reviewer | `openrouter/openai/gpt-6.2-sol` |
-| lessons | `openrouter/anthropic/claude-opus-5.5` |
+| lessons | `openrouter/anthropic/claude-opus-5.6` |
 
 The reviewer uses a different model family than the implementer, so it does not share the implementer's blind spots.
 

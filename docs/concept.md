@@ -130,7 +130,7 @@ Also available: `workflow_dispatch` with the inputs `task`, `number`, `model` (m
     - Copilot CLI BYOK: works without a subscription, but has no per-step cost in its output and fewer non-interactive permission controls.
     - Claude Code: its OpenRouter support covers Anthropic models only.
 - **Models:** `config/models.json` in the hub (role → OpenRouter model id, optional variant), overridden by the repo's `.agents/agent-hub.json` (`models`), then by the caller input `models`, then by the `workflow_dispatch` input `model`. Defaults:
-  - planner: `anthropic/claude-opus-5.5`
+  - planner: `anthropic/claude-opus-5.6`
   - implementer: `deepseek/deepseek-v4.1-flash-1214`
   - reviewer: `openai/gpt-6.2-sol`, a different family than the implementer
 - **Cost and limits:** a dedicated OpenRouter key for CI with a monthly limit of 20 USD; `timeout-minutes: 30` per agent job; per-role `steps` in the agent files. The run comment reports the summed `cost` from the JSON output.
